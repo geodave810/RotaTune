@@ -164,5 +164,5 @@ Some files come from other sources and keep their own licences:
 ## Status
 
 Version 0.18.0 is the first public release.
-- **Tested on hardware:** wired playback, browsing, playlists, shuffle and repeat, spectrum styles and Bluetooth output (two speakers and earbuds).
-- **Planned:** a Wi-Fi file manager (active only when not playing) and simple games.
+- **Tested on hardware:** wired playback, browsing, playlists, shuffle and repeat, spectrum styles and Bluetooth output a Wi-Fi file manager (two speakers and earbuds).
+
