@@ -16,9 +16,12 @@ RotaTune is an independent project and is not made or endorsed by Waveshare.
 - **Fast browsing:** the player builds an index of each library on the SD card. It keeps the index of the library you're browsing in PSRAM, so even libraries with thousands of songs page quickly. **RESCAN** rebuilds the indexes after you add music.
 - **Playlists:** create, play, add tracks to and delete M3U playlists on the device. They are stored in `Music_Library/Playlists`. Playlists made on a PC also work, including Windows paths.
 - **Shuffle and repeat:** shuffle can be on or off; repeat can be off, all or one track.
-- **Spectrum display:** tap the spectrum to switch between Mirror, Bars, Radial, Scope, Levels and Off.
+- **Spectrum display:** tap the spectrum to switch between Mirror, Bars, Radial, Scope, Levels, Album Art and Off.
+- **Album art:** shows `folder.jpg`, `cover.jpg` or `front.jpg` from the album folder, or the cover embedded in the MP3. Tap the title for a full-screen cover; press and hold the spectrum for a dimmed cover behind the playing screen.
 - **Rotary encoder:** sets the volume while playing, and turns pages in the browser.
 - **Bluetooth output:** find speakers, keep two saved speakers, and switch between wired and Bluetooth from the Output page. The knob sets the speaker's own volume (AVRCP). Playback continues if the speaker goes out of range.
+- **Wi-Fi file manager:** add, download, rename and delete music from a web browser on your computer, with no need to take out the SD card. Wi-Fi is only on while you use it.
+- **Screen off:** the screen turns off after a chosen time without use (default 10 minutes) while the music plays on; a touch or knob turn wakes it.
 - **Appearance settings:** change the colours and font sizes on the device. They are saved to the SD card.
 
 | | | |
@@ -80,6 +83,7 @@ Older esptool versions (before v5) use `esptool.py` and spell the commands `read
 | lvgl | 8.4.0 | Library Manager (use with `firmware/lv_conf.h`) |
 | DevLab_AudioTools (Phil Schatzmann and others) | 1.2.7 | Library Manager |
 | DevLab_LibHelix (MP3 decoder for AudioTools) | 0.9.4 | Library Manager |
+| JPEGDEC (Larry Bank), for album art | latest | Library Manager |
 | ESP32-A2DP (Phil Schatzmann), ESP32 sketch only | 1.8.12 | Not in Library Manager: download from [github.com/pschatzmann/ESP32-A2DP](https://github.com/pschatzmann/ESP32-A2DP) |
 
 To install ESP32-A2DP:
@@ -91,6 +95,7 @@ Copy `firmware/lv_conf.h` into your Arduino `libraries` folder, next to the `lvg
 ### ESP32-S3 (player)
 
 1. Open `firmware/RotaTune/RotaTune.ino`.
+1. For the Wi-Fi file manager: in the same folder, copy `wifi_credentials_example.h` to `wifi_credentials.h` and put your Wi-Fi name and password in it. This file is never uploaded to GitHub. Without it the player still builds, and the file manager says Wi-Fi isn't set up.
 2. Board settings:
    - Board: **ESP32S3 Dev Module**
    - Flash size: **16MB**
@@ -154,7 +159,7 @@ This project is licensed under the **GNU General Public License v3.0** (see `LIC
 Some files come from other sources and keep their own licences:
 - `esp_lcd_sh8601.c/.h` and `bidi_switch_knob.c/.h`: Espressif Systems, Apache-2.0 (see the file headers).
 - `lcd_bsp.c/.h`, `lcd_bl_pwm_bsp.c/.h`, `cst816.cpp/.h`, `sd_card_bsp.cpp/.h`, `lcd_config.h`: based on Waveshare's demo code for this board, with changes.
-- LVGL (MIT), ESP32-A2DP (Apache-2.0), AudioTools (GPL-3.0) and LibHelix are used as libraries and are not included here.
+- LVGL (MIT), ESP32-A2DP (Apache-2.0), AudioTools (GPL-3.0), LibHelix and JPEGDEC (Apache-2.0) are used as libraries and are not included here.
 
 ## Status
 

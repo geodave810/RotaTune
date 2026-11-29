@@ -8,3 +8,6 @@ build/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Your Wi-Fi name and password (never upload)
+wifi_credentials.h

@@ -1,6 +1,72 @@
 /*
-  RotaTune v0.18.4 - progress bar above the playback buttons
+  RotaTune v0.20.3 - quick library update after Wi-Fi, Bluetooth off during Wi-Fi
   An MP3 music player for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8
+
+  v0.20.3 changes (from v0.20.2):
+  - Closing the Wi-Fi file manager no longer rescans every library. Only the
+    libraries that changed are updated, and songs already in the index keep
+    their saved entry; only new or renamed files are read. Removed files drop
+    out. RESCAN still does a full rescan (e.g. after editing tags).
+  - Folder walks use the directory entry type instead of stat() for every
+    file, so RESCAN's counting and scanning passes are faster too.
+  - While the file manager is open, the Bluetooth chip lets go of the speaker
+    (as in wired mode), so Bluetooth radio traffic does not slow Wi-Fi.
+    It reconnects when you press STOP.
+
+  Earlier (v0.20.2): large uploads in 1 MB pieces
+
+  v0.20.2 changes (from v0.20.1):
+  - wifi_manager.cpp: the web page sends each file in 1 MB pieces and retries a
+    piece that fails, carrying on from what is already on the card. A 22 MB
+    file failed every time in v0.20.1 (the web server gives up an upload when
+    no data arrives for 5 s). Slow or interrupted pieces are logged.
+  - The .ino only changes its version number.
+
+  Earlier (v0.20.1): internal RAM for Wi-Fi and I2S
+
+  v0.20.1 changes (from v0.20.0):
+  - v0.20.0 ran out of internal RAM at start-up: linking Wi-Fi left too little
+    for the I2S DMA buffers, so the player stopped with a white screen. The two
+    largest arrays now live in PSRAM, allocated at the start of setup():
+    trackPaths (256 x 256 = 64 KB) and browserEntries (128 entries, ~50 KB).
+    About 114 KB of internal RAM is freed. Nothing else changes.
+
+  Earlier (v0.20.0): Wi-Fi file manager
+
+  v0.20.0 changes (from v0.19.1):
+  - WI-FI FILE MANAGER row on the Select Music page. It pauses the music,
+    joins your Wi-Fi (wifi_credentials.h) and shows the address to open in a
+    browser: http://rotatune.local or the IP address. The web page can browse
+    the SD card, upload files or whole folders (button or drag and drop),
+    download, rename, delete and make folders (wifi_manager.cpp).
+  - STOP turns Wi-Fi off again. If music was added, removed or renamed in
+    Music_Library, the libraries are rescanned straight away.
+
+  Earlier (v0.19.1): screen off after inactivity
+
+  v0.19.1 changes (from v0.19.0):
+  - The backlight turns off after a chosen time without a touch or knob turn
+    (NEVER, 1, 2, 5, 10, 15 or 30 minutes; default 10, saved). Music keeps
+    playing. A touch or a knob turn turns it back on; that first touch or
+    turn only wakes the screen and does nothing else.
+  - The time is set with the SCREEN OFF row on the Select Music page (after
+    OUTPUT): each tap moves to the next choice.
+  - While the screen is off the spectrum and progress are not updated, which
+    saves some processor work as well.
+
+  Earlier (v0.19.0): album art
+
+  v0.19.0 changes (from v0.18.4):
+  - Album art (album_art.h / album_art.cpp, needs the JPEGDEC library):
+    folder.jpg, cover.jpg or front.jpg in the track's folder, otherwise a JPEG
+    embedded in the MP3. Decoded in a low-priority task on core 1.
+  - ALBUM ART spectrum style: the cover in the spectrum area (tap the spectrum
+    to cycle: ... LEVELS, ALBUM ART, SPECTRUM OFF, MIRROR ...).
+  - Tap the song title: the cover full-screen; tap again to close.
+  - Press and hold the spectrum: dimmed cover behind the playing screen on/off
+    (saved). The spectrum style now changes on a short tap only.
+
+  Earlier (v0.18.4): progress bar above the playback buttons
 
   v0.18.4 changes (from v0.18.3):
   - Playing screen: the times and progress bar move up to where the |< PAUSE >|
@@ -251,6 +317,8 @@
 #include "player_perf.h"
 #include "lcd_bl_pwm_bsp.h"
 #include "cst816.h"
+#include "album_art.h"   // v0.19.0
+#include "wifi_manager.h"   // v0.20.0
 
 // ----------------------- Display color configuration --------------------
 // All palette values use RGB888: 0xRRGGBB. lv_color_hex() converts them
@@ -333,7 +401,7 @@ static constexpr int BOARD_ENCODER_A = 8;
 static constexpr int BOARD_ENCODER_B = 7;
 static constexpr int VOLUME_STEP = 2;
 
-static constexpr char PLAYER_VERSION[] = "0.18.4";
+static constexpr char PLAYER_VERSION[] = "0.20.3";
 
 // ---------------------- User interface color settings ------------------
 // Written by Waveshare_Color_Customizer_v0.1.2 to this SD-card file.
@@ -763,7 +831,8 @@ static constexpr size_t MAX_TRACKS = 256;
 static constexpr size_t PATH_LENGTH = 256;
 
 // --------------------------- Track index -------------------------------
-static char trackPaths[MAX_TRACKS][PATH_LENGTH];
+// v0.20.1: in PSRAM (allocated in setup) to leave internal RAM for Wi-Fi and I2S DMA.
+static char (*trackPaths)[PATH_LENGTH] = nullptr;
 struct TrackMetadata {
   char title[128];
   char artist[96];
@@ -797,6 +866,9 @@ static size_t scanFoundCount = 0;
 static constexpr char MUSIC_ROOT[] = "/sdcard/Music_Library";
 static constexpr char INDEX_DIR[] = "/sdcard/Music_Library/.player_index";
 static constexpr size_t MAX_SCAN_DEPTH = 20;
+// v0.20.3: previous library index, for the quick update after Wi-Fi.
+struct OldIndexEntry { uint32_t hash; uint32_t offset; uint32_t lineLen; uint16_t pathLen; };
+struct OldIndex { char *buf = nullptr; OldIndexEntry *entries = nullptr; size_t count = 0; };
 // v0.18.0: libraries are discovered on the SD card. Every folder directly
 // inside Music_Library becomes a library, except Playlists and names that
 // start with '.'. Index file = <folder>_Library.txt (same names as before, so
@@ -874,10 +946,22 @@ static lv_obj_t *playlistNameTextArea = nullptr;
 static lv_obj_t *playlistNameKeyboard = nullptr;
 
 enum PlaylistRowKind : uint16_t { PR_NEW = 1, PR_OPEN, PR_PLAY, PR_ADD, PR_DELETE, PR_TRACK };
-enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS };
+enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS, RR_SCREEN /* v0.19.1 */, RR_WIFI /* v0.20.0 */ };
+// v0.20.0: Wi-Fi file manager screen (created when opened, deleted when closed).
+static lv_obj_t *wifiScreen = nullptr, *wifiStateLabel = nullptr, *wifiAddressLabel = nullptr,
+                *wifiIpLabel = nullptr, *wifiStatusLabel = nullptr;
+static volatile bool wifiOpenRequested = false, wifiStopRequested = false;
+static volatile bool btHeldForWifi = false;   // v0.20.3: speaker released while Wi-Fi is on
+// v0.19.1: screen off after inactivity.
+static const uint8_t SCREEN_OFF_CHOICES[] = { 0, 1, 2, 5, 10, 15, 30 };   // minutes; 0 = never
+static uint8_t screenOffMinutes = 10;
+static volatile bool screenAsleep = false;
+static volatile bool screenWakeRequested = false;
+static volatile uint32_t lastKnobActivityMs = 0;
+static lv_obj_t *screenWakeBlocker = nullptr;   // catches the waking touch while the screen is off
 
 static lv_obj_t *browserLetterButtons[27] = {};
-static BrowserEntry browserEntries[MAX_BROWSER_ENTRIES];
+static BrowserEntry *browserEntries = nullptr;   // v0.20.1: PSRAM, allocated in setup()
 static size_t browserEntryCount = 0;
 // Total entries in the current view; folder views page directly from SD.
 static size_t browserTotalEntries = 0;
@@ -972,8 +1056,17 @@ static constexpr int SPECTRUM_MAX_HALF = 54;              // tallest half-bar (v
 static constexpr int SPECTRUM_SPAN = SPECTRUM_MAX_HALF + 2; // rows above/below the baseline
 
 // v0.17.4: spectrum styles.
-enum SpectrumStyle : uint8_t { SPEC_MIRROR = 0, SPEC_BARS, SPEC_RADIAL, SPEC_SCOPE, SPEC_LEVELS, SPEC_OFF, SPEC_COUNT };
-static const char *const SPECTRUM_STYLE_NAMES[SPEC_COUNT] = { "MIRROR", "BARS", "RADIAL", "SCOPE", "LEVELS", "SPECTRUM OFF" };
+// v0.19.0: SPEC_ART added at the end so saved values keep their meaning.
+enum SpectrumStyle : uint8_t { SPEC_MIRROR = 0, SPEC_BARS, SPEC_RADIAL, SPEC_SCOPE, SPEC_LEVELS, SPEC_OFF, SPEC_ART, SPEC_COUNT };
+static const char *const SPECTRUM_STYLE_NAMES[SPEC_COUNT] = { "MIRROR", "BARS", "RADIAL", "SCOPE", "LEVELS", "SPECTRUM OFF", "ALBUM ART" };
+// Tap order: MIRROR, BARS, RADIAL, SCOPE, LEVELS, ALBUM ART, SPECTRUM OFF, back to MIRROR.
+static const uint8_t SPECTRUM_NEXT_STYLE[SPEC_COUNT] = { SPEC_BARS, SPEC_RADIAL, SPEC_SCOPE, SPEC_LEVELS, SPEC_ART, SPEC_MIRROR, SPEC_OFF };
+// v0.19.0 album art on the playing screen.
+static lv_obj_t *artBackgroundImg = nullptr, *artThumbImg = nullptr, *artFullImg = nullptr;
+static volatile bool artBackgroundOn = false;       // dimmed cover behind the playing screen
+static volatile bool artBackgroundSaveDue = false;
+static volatile bool artFullOpen = false;
+static volatile bool artViewsDirty = true;          // ask serviceAlbumArtViews() to refresh
 static volatile uint8_t spectrumStyle = SPEC_MIRROR;
 static volatile uint32_t spectrumNameUntilMs = 0;    // style name shown until then
 static volatile bool spectrumStyleSaveDue = false;
@@ -982,9 +1075,17 @@ static int16_t spectrumLevelPx[2] = {}, spectrumLevelPeakPx[2] = {};
 static float radialCos[32], radialSin[32];
 
 static void spectrumTapEvent(lv_event_t *e) {
-  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  uint8_t next = (uint8_t)((spectrumStyle + 1) % SPEC_COUNT);
+  lv_event_code_t code = lv_event_get_code(e);
+  if (code == LV_EVENT_LONG_PRESSED) {               // v0.19.0: cover background on/off
+    artBackgroundOn = !artBackgroundOn;
+    artBackgroundSaveDue = true;
+    artViewsDirty = true;
+    return;
+  }
+  if (code != LV_EVENT_SHORT_CLICKED) return;        // v0.19.0: not after a long press
+  uint8_t next = SPECTRUM_NEXT_STYLE[spectrumStyle < SPEC_COUNT ? spectrumStyle : 0];
   spectrumStyle = next;
+  artViewsDirty = true;
   uint32_t t = millis() + 1500;
   spectrumNameUntilMs = t ? t : 1;
   spectrumStyleSaveDue = true;
@@ -1079,6 +1180,18 @@ static void spectrumDrawEvent(lv_event_t *e) {
     label.align = LV_TEXT_ALIGN_CENTER;
     lv_area_t area = { coords.x1, coords.y1, coords.x2, (lv_coord_t)(coords.y1 + 18) };
     lv_draw_label(drawCtx, &label, &area, SPECTRUM_STYLE_NAMES[spectrumStyle], nullptr);
+  }
+  if (spectrumStyle == SPEC_ART) {                   // v0.19.0: the cover is its own image object
+    if (!albumArtAvailable()) {
+      lv_draw_label_dsc_t label;
+      lv_draw_label_dsc_init(&label);
+      label.color = lv_color_hex(0x9FB3C8);
+      label.font = &lv_font_montserrat_14;
+      label.align = LV_TEXT_ALIGN_CENTER;
+      lv_area_t area = { coords.x1, (lv_coord_t)(baseY - 9), coords.x2, (lv_coord_t)(baseY + 9) };
+      lv_draw_label(drawCtx, &label, &area, "NO COVER ART", nullptr);
+    }
+    return;
   }
   if (spectrumStyle != SPEC_MIRROR) { drawSpectrumStyle(drawCtx, coords); return; }
 
@@ -1425,7 +1538,7 @@ static void btConvertAndQueue(const short *pcm, size_t frames, int ch, uint32_t 
 
 static void linkSendControl() {
   wslink::Control c = {};
-  c.wantConnected = (outputMode == OUTPUT_BLUETOOTH) ? 1 : 0;
+  c.wantConnected = (outputMode == OUTPUT_BLUETOOTH && !btHeldForWifi) ? 1 : 0;   // v0.20.3
   c.volume = (uint8_t)btVolumeToAvrcp(btVolumePercent < 0 ? 0 : btVolumePercent);
   c.volSeq = btVolSeq;
   c.cmd = btCmd;
@@ -1604,6 +1717,12 @@ static void loadOutputSettings() {
   repeatMode = playerPrefs.getUChar("repeat", REPEAT_OFF);
   if (repeatMode > REPEAT_ONE) repeatMode = REPEAT_OFF;
   spectrumStyle = spec < SPEC_COUNT ? spec : SPEC_MIRROR;
+  artBackgroundOn = playerPrefs.getBool("artbg", false);   // v0.19.0
+  {                                                         // v0.19.1
+    uint8_t m = playerPrefs.getUChar("scrnoff", 10);
+    screenOffMinutes = 10;
+    for (uint8_t c : SCREEN_OFF_CHOICES) if (c == m) screenOffMinutes = m;
+  }
   playerPrefs.end();
   outputMode = (mode == OUTPUT_BLUETOOTH) ? OUTPUT_BLUETOOTH : OUTPUT_WIRED;
   // v0.16.8b: a saved value below 5 % is treated as unset (v0.16.8a could save 0 %
@@ -2619,6 +2738,15 @@ static void populateFolderEntries() {
       addBrowserEntry(outputMode == OUTPUT_BLUETOOTH ? "BLUETOOTH" : "WIRED", "", false);
       browserEntries[browserEntryCount - 1].isAction = true;
       browserEntries[browserEntryCount - 1].trackNumber = RR_OUTPUT;
+      char label[32];                                  // v0.19.1
+      if (screenOffMinutes) snprintf(label, sizeof(label), "SCREEN OFF  %u MIN", (unsigned)screenOffMinutes);
+      else strlcpy(label, "SCREEN OFF  NEVER", sizeof(label));
+      addBrowserEntry(label, "", false);
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_SCREEN;
+      addBrowserEntry("WI-FI FILE MANAGER", "", false);   // v0.20.0
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_WIFI;
     }
     browserTotalEntries = browserEntryCount;
     return;
@@ -3757,6 +3885,21 @@ static void handleBrowserSelection() {
       showBrowser();
       return;
     }
+    if (chosen.isAction && chosen.trackNumber == RR_WIFI) {     // v0.20.0
+      wifiOpenRequested = true;
+      return;
+    }
+    if (chosen.isAction && chosen.trackNumber == RR_SCREEN) {   // v0.19.1: next screen-off time
+      size_t n = sizeof(SCREEN_OFF_CHOICES), i = 0;
+      while (i < n && SCREEN_OFF_CHOICES[i] != screenOffMinutes) ++i;
+      screenOffMinutes = SCREEN_OFF_CHOICES[(i + 1) % n];
+      playerPrefs.begin("wsplayer", false);
+      playerPrefs.putUChar("scrnoff", screenOffMinutes);
+      playerPrefs.end();
+      Serial.printf("[SCREEN] Off after %u min (0 = never), saved\n", (unsigned)screenOffMinutes);
+      refreshBrowserScreen();
+      return;
+    }
     if (chosen.isAction) {                          // v0.16.9: OUTPUT row opens the Output page
       browserView = BROWSER_OUTPUT;
       browserPage = 0;
@@ -3847,11 +3990,235 @@ static void handleBrowserSelection() {
 }
 
 // --------------------------- LVGL screen -------------------------------
+// ===================== v0.20.0: Wi-Fi file manager screen ===================
+static void setLibraryScanUi(const char *message, uint32_t done, uint32_t total);
+static void ensureMusicLibraryIndexes(bool forceRescan);
+static void updateChangedLibraries();   // v0.20.3
+static void wifiStopEvent(lv_event_t *e) { wifiStopRequested = true; }
+
+static lv_obj_t *wifiLabel(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int y, int width) {
+  lv_obj_t *l = lv_label_create(parent);
+  lv_obj_set_width(l, width);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+  lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(l, lv_color_hex(color), LV_PART_MAIN);
+  lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+  lv_label_set_text(l, "");
+  return l;
+}
+
+static void createWifiScreen() {                     // call with the LVGL lock held
+  wifiScreen = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(wifiScreen, lv_color_hex(0x080D13), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(wifiScreen, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_clear_flag(wifiScreen, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *title = wifiLabel(wifiScreen, &lv_font_montserrat_18, 0x90EE90, 44, 240);
+  lv_label_set_text(title, "WI-FI FILE MANAGER");
+  wifiStateLabel = wifiLabel(wifiScreen, &lv_font_montserrat_16, 0xDCE6F1, 84, 280);
+  lv_obj_t *open = wifiLabel(wifiScreen, &lv_font_montserrat_14, 0x9FB3C8, 128, 280);
+  lv_label_set_text(open, "On your computer, open:");
+  wifiAddressLabel = wifiLabel(wifiScreen, &lv_font_montserrat_24, 0xFFFFFF, 150, 320);
+  wifiIpLabel = wifiLabel(wifiScreen, &lv_font_montserrat_20, 0x20D6B0, 186, 300);
+  wifiStatusLabel = wifiLabel(wifiScreen, &lv_font_montserrat_14, 0x9FB3C8, 226, 270);
+  lv_obj_t *stop = lv_btn_create(wifiScreen);
+  lv_obj_set_size(stop, 120, 42);
+  lv_obj_align(stop, LV_ALIGN_TOP_MID, 0, 282);
+  lv_obj_set_style_bg_color(stop, lv_color_hex(0xB03030), LV_PART_MAIN);
+  lv_obj_set_style_radius(stop, 12, LV_PART_MAIN);
+  lv_obj_add_event_cb(stop, wifiStopEvent, LV_EVENT_CLICKED, nullptr);
+  lv_obj_t *stopText = lv_label_create(stop);
+  lv_label_set_text(stopText, "STOP");
+  lv_obj_set_style_text_font(stopText, &lv_font_montserrat_18, LV_PART_MAIN);
+  lv_obj_center(stopText);
+}
+
+static void updateWifiScreen() {
+  static uint32_t lastChange = 0xFFFFFFFF;
+  static WifiManagerState lastState = WFM_OFF;
+  uint32_t change = wifiManagerChangeCount();
+  WifiManagerState st = wifiManagerState();
+  if (!wifiScreen || (change == lastChange && st == lastState)) return;
+  if (!lcd_lvgl_lock(50)) return;                    // next loop
+  lastChange = change; lastState = st;
+  char line[64];
+  switch (st) {
+    case WFM_CONNECTING:
+      snprintf(line, sizeof(line), "Connecting to %s...", wifiManagerNetworkName());
+      lv_label_set_text(wifiStateLabel, line);
+      lv_label_set_text(wifiAddressLabel, "");
+      lv_label_set_text(wifiIpLabel, "");
+      break;
+    case WFM_READY:
+      snprintf(line, sizeof(line), "Connected to %s", wifiManagerNetworkName());
+      lv_label_set_text(wifiStateLabel, line);
+      lv_label_set_text(wifiAddressLabel, "rotatune.local");
+      snprintf(line, sizeof(line), "or  %s", wifiManagerAddress()[0] ? wifiManagerAddress() : "...");
+      lv_label_set_text(wifiIpLabel, line);
+      break;
+    default:
+      lv_label_set_text(wifiStateLabel, "Wi-Fi is not connected");
+      lv_label_set_text(wifiAddressLabel, "");
+      lv_label_set_text(wifiIpLabel, "");
+      break;
+  }
+  lv_label_set_text(wifiStatusLabel, wifiManagerStatusLine());
+  lcd_lvgl_unlock();
+}
+
+static void openWifiManager() {
+  if (wifiScreen) return;
+  if (playerStarted && player.isActive()) {           // "only when not playing": pause first
+    PlayerLock lock;
+    player.setActive(false);
+    pausedByUser = true;
+    trackChanged = true;
+    Serial.println("[WIFI] Music paused for the file manager");
+  }
+  if (outputMode == OUTPUT_BLUETOOTH) {               // v0.20.3: free the 2.4 GHz radio
+    btHeldForWifi = true;
+    btControlDirty = true;
+    Serial.println("[WIFI] Bluetooth speaker released while Wi-Fi is on");
+  }
+  if (!lcd_lvgl_lock(1000)) return;
+  createWifiScreen();
+  lv_scr_load(wifiScreen);
+  lcd_lvgl_unlock();
+  browserVisible = false;
+  wifiManagerStart();
+  updateWifiScreen();
+}
+
+static void closeWifiManager() {
+  bool rescan = wifiManagerLibraryChanged();
+  wifiManagerStop();
+  browserView = BROWSER_ROOT;                         // back to Select Music
+  strlcpy(browsePath, MUSIC_ROOT, sizeof(browsePath));
+  browserHistoryDepth = 0;
+  browserPage = 0;
+  showBrowser();
+  if (lcd_lvgl_lock(1000)) {
+    lv_obj_del(wifiScreen);
+    lcd_lvgl_unlock();
+  }
+  wifiScreen = wifiStateLabel = wifiAddressLabel = wifiIpLabel = wifiStatusLabel = nullptr;
+  if (btHeldForWifi) { btHeldForWifi = false; btControlDirty = true; }   // v0.20.3: speaker back
+  if (rescan) {                                       // v0.20.3: update only what changed
+    Serial.println("[WIFI] Music changed; updating the libraries that changed");
+    setLibraryScanUi("UPDATING LIBRARY...", 0, 0);
+    updateChangedLibraries();
+    setLibraryScanUi("LIBRARY UPDATED", 1, 1);
+    delay(1200);
+    browserPage = 0;
+    showBrowser();
+  }
+}
+
+static void serviceWifiManager() {
+  if (wifiOpenRequested) { wifiOpenRequested = false; openWifiManager(); }
+  if (!wifiScreen) return;
+  if (wifiStopRequested) { wifiStopRequested = false; closeWifiManager(); return; }
+  wifiManagerLoop();
+  updateWifiScreen();
+}
+
+// v0.19.1: screen off after inactivity. While asleep a transparent object on
+// LVGL's top layer covers the screen, so the waking touch presses nothing else.
+static void screenWakeBlockerEvent(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_PRESSED) screenWakeRequested = true;
+}
+
+static void createScreenWakeBlocker() {            // call with the LVGL lock held
+  screenWakeBlocker = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(screenWakeBlocker);
+  lv_obj_set_size(screenWakeBlocker, 360, 360);
+  lv_obj_set_pos(screenWakeBlocker, 0, 0);
+  lv_obj_add_flag(screenWakeBlocker, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_clear_flag(screenWakeBlocker, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(screenWakeBlocker, screenWakeBlockerEvent, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_flag(screenWakeBlocker, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void serviceScreenSaver(uint32_t now) {
+  if (!screenWakeBlocker) return;
+  if (screenAsleep) {
+    if (!screenWakeRequested) return;
+    if (!lcd_lvgl_lock(50)) return;                 // try again next loop
+    lv_obj_add_flag(screenWakeBlocker, LV_OBJ_FLAG_HIDDEN);
+    lv_disp_trig_activity(NULL);
+    lv_obj_invalidate(lv_scr_act());
+    lcd_lvgl_unlock();
+    screenAsleep = false;
+    screenWakeRequested = false;
+    lastKnobActivityMs = now;
+    lastUiUpdateMs = 0;                             // refresh times and progress at once
+    setUpdutySubdivide(LCD_PWM_MODE_255);
+    Serial.println("[SCREEN] On");
+    return;
+  }
+  screenWakeRequested = false;
+  if (!screenOffMinutes) return;
+  uint32_t touchIdle = lv_disp_get_inactive_time(NULL);
+  uint32_t knobIdle = now - lastKnobActivityMs;
+  uint32_t idle = touchIdle < knobIdle ? touchIdle : knobIdle;
+  if (idle < (uint32_t)screenOffMinutes * 60000UL) return;
+  if (!lcd_lvgl_lock(50)) return;
+  lv_obj_clear_flag(screenWakeBlocker, LV_OBJ_FLAG_HIDDEN);
+  lcd_lvgl_unlock();
+  screenAsleep = true;
+  setUpdutySubdivide(LCD_PWM_MODE_0);
+  Serial.printf("[SCREEN] Off after %u min without a touch or knob turn\n", (unsigned)screenOffMinutes);
+}
+
+// v0.19.0: album art views. Events run in the LVGL task; serviceAlbumArtViews()
+// runs from loop() and updates what is shown.
+static void artTitleTapEvent(lv_event_t *e) {
+  if (!albumArtAvailable()) return;
+  artFullOpen = true;
+  artViewsDirty = true;
+}
+static void artFullTapEvent(lv_event_t *e) {
+  artFullOpen = false;
+  artViewsDirty = true;
+}
+
+static void serviceAlbumArtViews() {
+  static uint32_t lastGeneration = 0;
+  uint32_t generation = albumArtGeneration();
+  if (!artViewsDirty && generation == lastGeneration) return;
+  if (!artBackgroundImg || !artThumbImg || !artFullImg) return;
+  if (!lcd_lvgl_lock(20)) return;                    // try again on the next loop
+  bool pictureChanged = generation != lastGeneration;
+  lastGeneration = generation;
+  artViewsDirty = false;
+  bool have = albumArtAvailable();
+  if (!have) artFullOpen = false;
+  struct { lv_obj_t *obj; bool show; } views[3] = {
+    { artBackgroundImg, have && artBackgroundOn },
+    { artThumbImg, have && spectrumStyle == SPEC_ART },
+    { artFullImg, have && artFullOpen },
+  };
+  for (auto &v : views) {
+    if (v.show) lv_obj_clear_flag(v.obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(v.obj, LV_OBJ_FLAG_HIDDEN);
+    if (pictureChanged && v.show) lv_obj_invalidate(v.obj);   // same descriptor, new pixels
+  }
+  if (spectrumObj) lv_obj_invalidate(spectrumObj);   // "NO COVER ART" text
+  lcd_lvgl_unlock();
+}
+
 static void createMusicScreen() {
   playbackScreen = lv_obj_create(NULL);
   lv_obj_t *screen = playbackScreen;
   lv_obj_set_style_bg_color(screen, lv_color_hex(uiPlaybackBackground), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
+
+  // v0.19.0: dimmed cover behind everything (first child = drawn first).
+  artBackgroundImg = lv_img_create(screen);
+  lv_img_set_src(artBackgroundImg, albumArtBackgroundImage());
+  lv_obj_set_pos(artBackgroundImg, 0, 0);
+  lv_obj_clear_flag(artBackgroundImg, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(artBackgroundImg, LV_OBJ_FLAG_HIDDEN);
 
   constexpr int EQ_BAR_WIDTH = 5;
   constexpr int EQ_BAR_GAP = 2;
@@ -3919,6 +4286,14 @@ static void createMusicScreen() {
     spectrumBarHalf[i] = 1;    // same resting look as v0.16.7b (2 px tall bar)
     spectrumPeakHalf[i] = 1;
   }
+  // v0.19.0: cover in the spectrum area (ALBUM ART style); not touchable, so taps
+  // reach the spectrum object on top of it.
+  artThumbImg = lv_img_create(screen);
+  lv_img_set_src(artThumbImg, albumArtThumbImage());
+  lv_obj_set_pos(artThumbImg, (360 - ALBUM_ART_THUMB) / 2, EQ_BASELINE - ALBUM_ART_THUMB / 2);
+  lv_obj_clear_flag(artThumbImg, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(artThumbImg, LV_OBJ_FLAG_HIDDEN);
+
   spectrumObj = lv_obj_create(screen);
   lv_obj_remove_style_all(spectrumObj);
   lv_obj_set_size(spectrumObj, EQ_TOTAL_WIDTH, SPECTRUM_SPAN * 2);
@@ -3926,7 +4301,8 @@ static void createMusicScreen() {
   lv_obj_clear_flag(spectrumObj, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(spectrumObj, LV_OBJ_FLAG_CLICKABLE);        // v0.17.4: tap = next style
   lv_obj_add_event_cb(spectrumObj, spectrumDrawEvent, LV_EVENT_DRAW_MAIN, nullptr);
-  lv_obj_add_event_cb(spectrumObj, spectrumTapEvent, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_event_cb(spectrumObj, spectrumTapEvent, LV_EVENT_SHORT_CLICKED, nullptr);   // v0.19.0
+  lv_obj_add_event_cb(spectrumObj, spectrumTapEvent, LV_EVENT_LONG_PRESSED, nullptr);
   for (int i = 0; i < 32; ++i) {                              // RADIAL: band 0 at the top, clockwise
     float a = -1.5707963f + i * (6.2831853f / 32.0f);
     radialCos[i] = cosf(a);
@@ -3943,6 +4319,8 @@ static void createMusicScreen() {
   lv_obj_set_style_text_color(trackTitleLabel, lv_color_hex(uiPlaybackTitleText), LV_PART_MAIN);
   lv_obj_set_style_text_font(trackTitleLabel, playerFont(uiFontPlaybackTitle), LV_PART_MAIN);
   lv_obj_align(trackTitleLabel, LV_ALIGN_TOP_MID, 0, 125);
+  lv_obj_add_flag(trackTitleLabel, LV_OBJ_FLAG_CLICKABLE);   // v0.19.0: tap = full-screen cover
+  lv_obj_add_event_cb(trackTitleLabel, artTitleTapEvent, LV_EVENT_CLICKED, nullptr);
 
   trackNumberLabel = lv_label_create(screen);
   lv_label_set_text(trackNumberLabel, "Scanning music...");
@@ -3994,6 +4372,14 @@ static void createMusicScreen() {
   lv_obj_t *playPauseButton = createPlaybackButton(screen, "PAUSE", 0, ACTION_TOGGLE);
   createPlaybackButton(screen, ">|", PLAY_BUTTON_SPACING, ACTION_NEXT);
   playPauseButtonLabel = lv_obj_get_child(playPauseButton, 0);
+
+  // v0.19.0: full-screen cover, on top of everything; tap it to close.
+  artFullImg = lv_img_create(screen);
+  lv_img_set_src(artFullImg, albumArtFullImage());
+  lv_obj_set_pos(artFullImg, 0, 0);
+  lv_obj_add_flag(artFullImg, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(artFullImg, artFullTapEvent, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_flag(artFullImg, LV_OBJ_FLAG_HIDDEN);
 }
 
 // Decode one UTF-8 code point. Returns bytes consumed (1..4).
@@ -4365,6 +4751,85 @@ static bool writeLibraryIndexEntry(FILE *out, const char *path, uint32_t duratio
   return written > 0;
 }
 
+// v0.20.3: directory entry type without a stat() per file (FATFS fills d_type).
+static bool entryKind(struct dirent *entry, const char *fullPath, bool &isDir, bool &isFile) {
+  if (entry->d_type == DT_DIR) { isDir = true; isFile = false; return true; }
+  if (entry->d_type == DT_REG) { isDir = false; isFile = true; return true; }
+  struct stat st;
+  if (stat(fullPath, &st) != 0) return false;
+  isDir = S_ISDIR(st.st_mode);
+  isFile = S_ISREG(st.st_mode);
+  return true;
+}
+
+// v0.20.3: the previous index of a library, for the quick update. Lines are
+// looked up by the hash of their path (first field), then compared in full.
+static uint32_t pathHash(const char *s, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; ++i) { h ^= (uint8_t)s[i]; h *= 16777619u; }
+  return h;
+}
+static int compareOldIndexEntries(const void *a, const void *b) {
+  uint32_t x = ((const OldIndexEntry *)a)->hash, y = ((const OldIndexEntry *)b)->hash;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+static void freeOldIndex(OldIndex &oi) {
+  if (oi.buf) heap_caps_free(oi.buf);
+  if (oi.entries) heap_caps_free(oi.entries);
+  oi = OldIndex();
+}
+static bool loadOldIndex(size_t libraryIndex, OldIndex &oi) {
+  oi = OldIndex();
+  char path[PATH_LENGTH];
+  makeLibraryIndexPath(libraryIndex, path, sizeof(path));
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (size <= 0 || size > 16L * 1024 * 1024) { fclose(f); return false; }
+  oi.buf = (char *)heap_caps_malloc((size_t)size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!oi.buf) { fclose(f); return false; }
+  size_t got = fread(oi.buf, 1, (size_t)size, f);
+  fclose(f);
+  if (got != (size_t)size) { freeOldIndex(oi); return false; }
+  oi.buf[size] = 0;
+  size_t lines = 0;
+  for (long i = 0; i < size; ++i) if (oi.buf[i] == '\n') ++lines;
+  oi.entries = (OldIndexEntry *)heap_caps_malloc((lines + 1) * sizeof(OldIndexEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!oi.entries) { freeOldIndex(oi); return false; }
+  char *p = oi.buf, *end = oi.buf + size;
+  while (p < end) {
+    char *nl = (char *)memchr(p, '\n', (size_t)(end - p));
+    char *lineEnd = nl ? nl + 1 : end;
+    char *tab = (char *)memchr(p, '\t', (size_t)(lineEnd - p));
+    if (*p != '#' && tab && tab > p) {
+      OldIndexEntry &e = oi.entries[oi.count++];
+      e.hash = pathHash(p, (size_t)(tab - p));
+      e.offset = (uint32_t)(p - oi.buf);
+      e.pathLen = (uint16_t)(tab - p);
+      e.lineLen = (uint32_t)(lineEnd - p);
+    }
+    p = lineEnd;
+  }
+  qsort(oi.entries, oi.count, sizeof(OldIndexEntry), compareOldIndexEntries);
+  return true;
+}
+static const char *findOldIndexLine(const OldIndex &oi, const char *fullPath, size_t &len) {
+  char safePath[PATH_LENGTH];                       // the index stores paths through cleanField()
+  strlcpy(safePath, fullPath, sizeof(safePath));
+  cleanField(safePath);
+  size_t n = strlen(safePath);
+  uint32_t h = pathHash(safePath, n);
+  size_t lo = 0, hi = oi.count;
+  while (lo < hi) { size_t mid = (lo + hi) / 2; if (oi.entries[mid].hash < h) lo = mid + 1; else hi = mid; }
+  for (size_t i = lo; i < oi.count && oi.entries[i].hash == h; ++i) {
+    const OldIndexEntry &e = oi.entries[i];
+    if (e.pathLen == n && memcmp(oi.buf + e.offset, safePath, n) == 0) { len = e.lineLen; return oi.buf + e.offset; }
+  }
+  return nullptr;
+}
+
 // Iterative depth-first scanner. The previous recursive implementation consumed
 // loopTask stack at every nested folder; each metadata read also had a 4 KB
 // temporary ID3 frame buffer. Directory traversal now uses a heap-allocated
@@ -4396,15 +4861,15 @@ static bool countLibraryMp3Files(const char *rootDirectory, uint32_t &totalCount
     char fullPath[PATH_LENGTH];
     int n = snprintf(fullPath, sizeof(fullPath), "%s/%s", frames[depth].path, name);
     if (n <= 0 || (size_t)n >= sizeof(fullPath)) continue;
-    struct stat st;
-    if (stat(fullPath, &st) != 0) continue;
-    if (S_ISDIR(st.st_mode)) {
+    bool isDir, isFile;
+    if (!entryKind(entry, fullPath, isDir, isFile)) continue;   // v0.20.3
+    if (isDir) {
       if (depth >= MAX_SCAN_DEPTH) continue;
       DIR *child = opendir(fullPath);
       if (!child) { ok = false; continue; }
       ++depth; frames[depth].dir = child;
       strlcpy(frames[depth].path, fullPath, sizeof(frames[depth].path));
-    } else if (S_ISREG(st.st_mode) && isMp3(name)) ++totalCount;
+    } else if (isFile && isMp3(name)) ++totalCount;
   }
   while (depth > 0) { if (frames[depth].dir) closedir(frames[depth].dir); --depth; }
   if (frames[0].dir) closedir(frames[0].dir);
@@ -4414,7 +4879,7 @@ static bool countLibraryMp3Files(const char *rootDirectory, uint32_t &totalCount
 
 static bool scanLibraryDirectory(const char *rootDirectory, FILE *out,
                                  uint32_t &songCount, uint32_t totalCount,
-                                 const char *libraryName) {
+                                 const char *libraryName, const OldIndex *reuse, uint32_t &reused) {
   LibraryScanFrame *frames = static_cast<LibraryScanFrame *>(
       calloc(MAX_SCAN_DEPTH + 1, sizeof(LibraryScanFrame)));
   if (!frames) {
@@ -4452,10 +4917,10 @@ static bool scanLibraryDirectory(const char *rootDirectory, FILE *out,
       continue;
     }
 
-    struct stat st;
-    if (stat(fullPath, &st) != 0) continue;
+    bool isDir, isFile;
+    if (!entryKind(entry, fullPath, isDir, isFile)) continue;   // v0.20.3
 
-    if (S_ISDIR(st.st_mode)) {
+    if (isDir) {
       if (depth >= MAX_SCAN_DEPTH) {
         Serial.printf("[LIBRARY] Maximum folder depth reached; skipping %s\n", fullPath);
         continue;
@@ -4469,7 +4934,24 @@ static bool scanLibraryDirectory(const char *rootDirectory, FILE *out,
       ++depth;
       frames[depth].dir = child;
       strlcpy(frames[depth].path, fullPath, sizeof(frames[depth].path));
-    } else if (S_ISREG(st.st_mode) && isMp3(name)) {
+    } else if (isFile && isMp3(name)) {
+      size_t oldLen = 0;
+      const char *oldLine = reuse ? findOldIndexLine(*reuse, fullPath, oldLen) : nullptr;
+      if (oldLine) {                                   // v0.20.3: unchanged song, keep its entry
+        if (fwrite(oldLine, 1, oldLen, out) != oldLen || (oldLine[oldLen - 1] != '\n' && fputc('\n', out) == EOF)) {
+          ok = false;
+          break;
+        }
+        ++reused;
+        ++songCount;
+        if ((songCount % 250U) == 0U) {
+          char progressMessage[64];
+          snprintf(progressMessage, sizeof(progressMessage), "UPDATING %s", libraryName);
+          setLibraryScanUi(progressMessage, songCount, totalCount);
+        }
+        continue;
+      }
+      if (reuse) Serial.printf("[LIBRARY] New: %s\n", fullPath);
       uint64_t duration = scanMp3DurationMs(fullPath, false);
       if (!writeLibraryIndexEntry(out, fullPath, (uint32_t)duration)) {
         Serial.printf("[LIBRARY] Failed writing index entry for %s\n", fullPath);
@@ -4496,7 +4978,7 @@ static bool scanLibraryDirectory(const char *rootDirectory, FILE *out,
   return ok;
 }
 
-static bool scanOneMusicLibrary(size_t libraryIndex) {
+static bool scanOneMusicLibrary(size_t libraryIndex, bool quick) {
   if (libraryIndex >= MUSIC_LIBRARY_COUNT || !ensureIndexDirectory()) return false;
   char sourcePath[PATH_LENGTH], finalPath[PATH_LENGTH];
   snprintf(sourcePath, sizeof(sourcePath), "%s/%s", MUSIC_ROOT,
@@ -4521,15 +5003,32 @@ static bool scanOneMusicLibrary(size_t libraryIndex) {
           MUSIC_LIBRARIES[libraryIndex].folder);
   uint32_t songCount = 0;
   uint32_t totalCount = 0;
-  char statusMessage[64];
-  snprintf(statusMessage, sizeof(statusMessage), "COUNTING %s FILES...", MUSIC_LIBRARIES[libraryIndex].folder);
-  setLibraryScanUi(statusMessage, 0, 0);
-  bool countOk = countLibraryMp3Files(sourcePath, totalCount);
-  if (!countOk) Serial.printf("[LIBRARY] File count pass had inaccessible folders for %s.\n", MUSIC_LIBRARIES[libraryIndex].folder);
+  uint32_t reused = 0;
+  OldIndex old;
+  bool haveOld = quick && loadOldIndex(libraryIndex, old);   // v0.20.3
   char scanningMessage[64];
-  snprintf(scanningMessage, sizeof(scanningMessage), "SCANNING %s", MUSIC_LIBRARIES[libraryIndex].folder);
+  if (haveOld) {
+    totalCount = (uint32_t)old.count;                // close enough for the progress bar
+    snprintf(scanningMessage, sizeof(scanningMessage), "UPDATING %s", MUSIC_LIBRARIES[libraryIndex].folder);
+  } else {
+    char statusMessage[64];
+    snprintf(statusMessage, sizeof(statusMessage), "COUNTING %s FILES...", MUSIC_LIBRARIES[libraryIndex].folder);
+    setLibraryScanUi(statusMessage, 0, 0);
+    bool countOk = countLibraryMp3Files(sourcePath, totalCount);
+    if (!countOk) Serial.printf("[LIBRARY] File count pass had inaccessible folders for %s.\n", MUSIC_LIBRARIES[libraryIndex].folder);
+    snprintf(scanningMessage, sizeof(scanningMessage), "SCANNING %s", MUSIC_LIBRARIES[libraryIndex].folder);
+  }
   setLibraryScanUi(scanningMessage, 0, totalCount);
-  bool ok = scanLibraryDirectory(sourcePath, out, songCount, totalCount, MUSIC_LIBRARIES[libraryIndex].folder);
+  uint32_t startMs = millis();
+  bool ok = scanLibraryDirectory(sourcePath, out, songCount, totalCount, MUSIC_LIBRARIES[libraryIndex].folder,
+                                 haveOld ? &old : nullptr, reused);
+  if (haveOld) {
+    Serial.printf("[LIBRARY] %s quick update: %lu kept, %lu new, %ld removed (%lu ms)\n",
+                  MUSIC_LIBRARIES[libraryIndex].folder, (unsigned long)reused,
+                  (unsigned long)(songCount - reused), (long)old.count - (long)reused,
+                  (unsigned long)(millis() - startMs));
+    freeOldIndex(old);
+  }
   setLibraryScanUi(scanningMessage, songCount, totalCount);
   if (fflush(out) != 0) ok = false;
   fclose(out);
@@ -4606,9 +5105,24 @@ static void ensureMusicLibraryIndexes(bool forceRescan) {
       continue;
     }
     Serial.printf("[LIBRARY] Scanning %s...\n", MUSIC_LIBRARIES[i].folder);
-    scanOneMusicLibrary(i);
+    scanOneMusicLibrary(i, false);
   }
   Serial.println("[LIBRARY] Index check/rescan finished.");
+}
+
+// v0.20.3: after the Wi-Fi file manager: update only the libraries that changed,
+// keeping the saved entries of songs that are still there.
+static void updateChangedLibraries() {
+  freeLibraryCache();
+  discoverMusicLibraries();
+  if (!ensureIndexDirectory()) return;
+  for (size_t i = 0; i < MUSIC_LIBRARY_COUNT; ++i) {
+    bool valid = libraryIndexIsValid(i);
+    if (valid && !wifiManagerFolderChanged(MUSIC_LIBRARIES[i].folder)) continue;
+    Serial.printf("[LIBRARY] %s %s...\n", valid ? "Updating" : "Scanning new library", MUSIC_LIBRARIES[i].folder);
+    scanOneMusicLibrary(i, valid);
+  }
+  Serial.println("[LIBRARY] Update finished.");
 }
 
 static void setRescanLabel(const char *text) {
@@ -4777,7 +5291,7 @@ static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, 
     }
   }
 
-  if (spectrumStyle == SPEC_OFF) return;      // v0.17.4: no FFT while the spectrum is off
+  if (spectrumStyle == SPEC_OFF || spectrumStyle == SPEC_ART || screenAsleep) return;   // no FFT when no bars are drawn
   for (size_t i = firstOutputFrame; i < frames; ++i) {
     int32_t sample = 0;
     for (int ch = 0; ch < info.nChans; ++ch)
@@ -4875,6 +5389,9 @@ static void processEncoderEvents() {
   portEXIT_CRITICAL(&encoderEventMux);
 
   if (steps == 0) return;
+  lastKnobActivityMs = millis();                    // v0.19.1
+  if (screenAsleep) { screenWakeRequested = true; return; }   // this turn only wakes the screen
+  if (wifiScreen) return;                           // v0.20.0: knob does nothing on the Wi-Fi screen
   // v0.17.3: on browser screens the knob turns pages (clockwise = NEXT).
   if (browserVisible && !settingsOpen && !playlistNameKeyboard) {
     size_t pages = (browserTotalEntries + BROWSER_PAGE_SIZE - 1) / BROWSER_PAGE_SIZE;
@@ -5144,6 +5661,7 @@ static Stream *selectTrack(int index) {
   printTrackMetadata();
 
   if (!audioFileStream.open(trackPaths[currentTrack])) return nullptr;
+  albumArtRequest(trackPaths[currentTrack]);   // v0.19.0: decoded in the background
   trackChanged = true;
   return &audioFileStream;
 }
@@ -5163,6 +5681,16 @@ static Stream *nextTrack(int offset) {
 // --------------------------- Setup --------------------------------------
 void setup() {
   Serial.begin(115200);
+  // v0.20.1: the two big tables go in PSRAM, before anything can use them.
+  trackPaths = (char (*)[PATH_LENGTH])heap_caps_calloc(MAX_TRACKS, PATH_LENGTH, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  browserEntries = (BrowserEntry *)heap_caps_calloc(MAX_BROWSER_ENTRIES, sizeof(BrowserEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!trackPaths || !browserEntries) {
+    Serial.println("[ERROR] Could not allocate the track and browser tables in PSRAM.");
+    for (;;) delay(1000);
+  }
+  Serial.printf("[MEM] Internal RAM free at start: %u bytes (largest block %u)\n",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   // v0.16.7: created first, before any UI callback or player call can run.
   playerMutex = xSemaphoreCreateRecursiveMutex();
   playbackActionQueue = xQueueCreate(8, sizeof(uint8_t));
@@ -5202,9 +5730,11 @@ void setup() {
   // Load customizer settings before constructing either screen so all initial
   // LVGL styles use the saved values. Missing keys retain safe built-in defaults.
   loadPlayerColorSettings();
+  albumArtBegin();   // v0.19.0: before the playing screen, which uses its images
   if (lcd_lvgl_lock(1000)) {
     createPlayerSettingsScreen();
     createMusicScreen();
+    createScreenWakeBlocker();   // v0.19.1
     lcd_lvgl_unlock();
   } else {
     Serial.println("[LCD] Could not acquire LVGL lock to create player screen.");
@@ -5446,6 +5976,15 @@ void loop() {
   btServiceLoop();
   serviceOutputPage();
   servicePlaylistKeyboard();
+  serviceAlbumArtViews();                      // v0.19.0
+  serviceWifiManager();                        // v0.20.0
+  if (artBackgroundSaveDue) {                  // v0.19.0
+    artBackgroundSaveDue = false;
+    playerPrefs.begin("wsplayer", false);
+    playerPrefs.putBool("artbg", artBackgroundOn);
+    playerPrefs.end();
+    Serial.printf("[UI] Cover background %s (saved)\n", artBackgroundOn ? "on" : "off");
+  }
   {                                            // v0.17.4: save the spectrum style 2 s after the last tap
     static uint32_t specSaveAt = 0;
     if (spectrumStyleSaveDue) { spectrumStyleSaveDue = false; specSaveAt = millis() + 2000; if (!specSaveAt) specSaveAt = 1; }
@@ -5493,7 +6032,8 @@ void loop() {
                   (unsigned long)(doneMs - handleStartMs));
   }
   uint32_t now = millis();
-  if (playerStarted && now - lastUiUpdateMs >= 150) {
+  serviceScreenSaver(now);                     // v0.19.1
+  if (playerStarted && !screenAsleep && now - lastUiUpdateMs >= 150) {
     lastUiUpdateMs = now;
     updatePlaybackDisplay();
   }

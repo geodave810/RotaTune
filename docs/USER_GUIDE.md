@@ -51,7 +51,17 @@ The first time it sees a library, the player reads every song in it and saves an
 The **Select Music** page lists:
 - The libraries, shown as `LIBRARY  name`.
 - **PLAYLISTS**.
-- The current output, **OUTPUT  WIRED** or **OUTPUT  BLUETOOTH**. With four or more libraries, this row is on page 2.
+- The current output, **OUTPUT  WIRED** or **OUTPUT  BLUETOOTH**.
+- **SCREEN OFF**, the screen-off time (see below).
+- **WI-FI FILE MANAGER** (see [section 9](#9-adding-or-changing-music)).
+
+With three or more libraries, the last rows are on page 2.
+
+### Screen off
+
+To save battery, the screen turns off when you haven't touched it or turned the knob for a while. The music keeps playing. Touch the screen or turn the knob to turn it back on. That first touch or turn only wakes the screen, so you can't press a button or change the volume by accident.
+
+The **SCREEN OFF** row on the Select Music page shows the current time. Each tap moves to the next choice: **NEVER**, **1**, **2**, **5**, **10** (the default), **15** and **30 MIN**. The player remembers your choice.
 
 **RESCAN** at the bottom rebuilds all the indexes; [section 9](#9-adding-or-changing-music) explains when to use it.
 
@@ -143,9 +153,28 @@ Each tap on the spectrum moves to the next style, and its name shows for a momen
 | **RADIAL** | The bars arranged in a circle. |
 | **SCOPE** | The sound wave itself. |
 | **LEVELS** | Left and right loudness meters, from green through yellow to red. |
+| **ALBUM ART** | The album cover (see below). Shows NO COVER ART when the album has none. |
 | **SPECTRUM OFF** | Nothing is drawn. This saves a little battery. |
 
 The player remembers your choice after a restart.
+
+### Album art
+
+The player shows the album cover when it can find one. It looks in the song's folder for a picture called **folder.jpg**, **cover.jpg** or **front.jpg**, in that order. Capital letters don't matter, and `.jpeg` works too. If there isn't one, it uses a cover stored inside the MP3 file.
+
+There are three ways to see it:
+- **In the spectrum area:** tap the spectrum until **ALBUM ART** appears.
+- **Full screen:** tap the song title. Tap the picture to go back.
+- **Behind the playing screen:** press and hold the spectrum for about half a second. The cover appears, darkened, behind everything; do the same again to turn it off. The player remembers this setting after a restart.
+
+The cover appears a moment after a song starts, and only changes when you move to a different album or a song with its own cover.
+
+Some pictures can't be shown:
+- "Progressive" JPEGs. Many pictures saved from websites are this type.
+- PNG pictures.
+- Pictures larger than 3 MB.
+
+For these, re-save the picture as an ordinary (baseline) JPEG on a computer and name it `folder.jpg`. Most image editors have this option. Around 500–1000 pixels square is plenty.
 
 ## 5. Shuffle and repeat
 
@@ -252,6 +281,26 @@ The settings are stored on the SD card in `player_colors.txt`.
 **Tip:** the SHUF and RPT buttons use the **Library choices** colours when they're off. If your text is hard to read, a lighter background with dark text, or a darker one with white text, helps.
 
 ## 9. Adding or changing music
+
+### Over Wi-Fi
+
+![Wi-Fi file manager](images/18_wifi_file_manager.png)
+
+1. On the Select Music page, tap **WI-FI FILE MANAGER**. The music pauses and the player connects to your Wi-Fi. If you use a Bluetooth speaker, the player lets go of it while Wi-Fi is on, because the two share the same radio band and Bluetooth slows uploads down. It reconnects when you press STOP.
+2. When it says **Connected**, open the address it shows in a web browser on a computer or phone on the same network. That's **rotatune.local**, or the number shown below it, for example `192.168.1.23`. If `rotatune.local` doesn't open, use the number.
+3. On the web page:
+   - **Click a folder** to open it.
+   - **Upload files** or **Upload folder**, or drag files and folders onto the dashed box, to copy them into the folder you're in. A whole album folder keeps its name and contents.
+   - **Click a file** to download it.
+   - **Rename** or **Delete** a file or folder. Deleting a folder deletes everything in it.
+   - **New folder** makes a folder, for example a new library inside `Music_Library`.
+4. When you're finished, tap **STOP** on the player. Wi-Fi turns off. If you added, removed or renamed music, the player updates those libraries straight away. Songs it already knew are kept as they are, so this usually takes seconds rather than the minutes a full **RESCAN** takes.
+
+Uploads are slower than a card reader, typically a few hundred KB to about 1 MB per second, so a full album takes a minute or two.
+
+The Wi-Fi network name and password are set when the firmware is built (see the README).
+
+### With a card reader
 
 1. Turn the player off and take out the microSD card.
 2. On a computer, copy music into a library folder, for example `Music_Library/Rock/Artist/Album/`. To add a new library, create a new folder directly inside `Music_Library`. You can have up to 8 libraries.

@@ -1,5 +1,36 @@
 # RotaTune changelog
 
+## 0.20.3
+- After the Wi-Fi file manager, only the libraries that changed are updated, and songs already indexed keep their entries, so it takes seconds rather than minutes. RESCAN still does a full rescan.
+- Library scans skip a per-file check, so RESCAN is faster too.
+- While the file manager is open, the Bluetooth speaker is released so it doesn't slow Wi-Fi; it reconnects after STOP.
+
+## 0.20.2
+- Wi-Fi uploads are sent in 1 MB pieces, and a piece that fails is retried, carrying on from what is already on the card. Large files (20 MB and more) now upload reliably.
+
+## 0.20.1
+- Fix: 0.20.0 ran out of internal memory at start-up (white screen, "allocate DMA buffer failed"). The track list and browser list now use PSRAM, freeing about 114 KB of internal RAM.
+
+## 0.20.0
+- **Wi-Fi file manager.** Tap **WI-FI FILE MANAGER** on the Select Music page. The player pauses the music, joins your Wi-Fi and shows an address (`http://rotatune.local` or its IP address) to open in a browser.
+  - On the web page you can browse the SD card, upload files or whole folders (buttons or drag and drop), download, rename, delete and make new folders.
+  - **STOP** turns Wi-Fi off again. If music was added, removed or renamed, the libraries are rescanned straight away.
+- Your Wi-Fi name and password go in `wifi_credentials.h`; copy `wifi_credentials_example.h` to make it. It is excluded from Git.
+
+## 0.19.1
+- **Screen off after inactivity** to save battery: Never, 1, 2, 5, 10 (default), 15 or 30 minutes without a touch or knob turn.
+  - Set it with the **SCREEN OFF** row on the Select Music page.
+  - Music keeps playing while the screen is off.
+  - A touch or knob turn wakes the screen; that first touch or turn does nothing else.
+
+## 0.19.0
+- **Album art.** The player looks for `folder.jpg`, `cover.jpg` or `front.jpg` (any capitalisation, `.jpg` or `.jpeg`) in the track's folder, and otherwise for a JPEG cover embedded in the MP3.
+  - New **ALBUM ART** spectrum style: the cover in the spectrum area.
+  - Tap the song title for a full-screen cover; tap it to close.
+  - Press and hold the spectrum to put a dimmed cover behind the playing screen (remembered after a restart).
+- Requires the **JPEGDEC** library from the Library Manager.
+- Progressive JPEGs and PNG covers are not shown.
+
 ## 0.18.4
 - Playing screen: the times and progress bar now sit above the |< PAUSE >| buttons. The bar is no longer cut off by the round screen, and it is wider (270 px).
 - The playback buttons are slightly smaller (70 × 38) so they fit inside the circle lower down.
