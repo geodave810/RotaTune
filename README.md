@@ -111,7 +111,7 @@ Copy `firmware/lv_conf.h` into your Arduino `libraries` folder, next to the `lvg
 
 1. Open `firmware/RotaTune_Bluetooth/RotaTune_Bluetooth.ino`.
 2. Board: **ESP32 Dev Module**. Partition scheme: **Huge APP (3MB No OTA/1MB SPIFFS)**.
-3. Upload to the board's ESP32 chip.  The orientation of the USB C cable determines whether you are uploading to the Classic ESP32 or the ESP32-S3
+3. Upload to the board's ESP32 chip. Which chip the USB-C port connects to depends on which way round the cable is plugged in: flip the plug over to switch between the ESP32-S3 and the classic ESP32.
 
 **Install the ESP32 sketch even if you only use wired output.** The DAC's mute pin (PCM5100A XSMT) is connected to the ESP32's GPIO32. The sketch sets it HIGH (unmuted) first thing at start-up; without that, the 3.5 mm jack may stay silent. (The S3 sketch also drives its own DAC enable pin, GPIO0, HIGH.)
 
