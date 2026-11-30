@@ -1,5 +1,28 @@
 # RotaTune changelog
 
+## 0.24.3
+- The list rows on the browse pages are centred (they sat slightly to the right), and the bottom two are narrower so their corners are no longer cut off by the round screen.
+
+## 0.24.2
+- The heading at the top of the browse pages (SELECT MUSIC, album names, PLAYLISTS, OUTPUT) has round ends, so it no longer gets cut off by the round screen.
+- The settings screen title is now "APPEARANCE" and sits a little lower, so it is no longer cut off.
+
+## 0.24.1
+- **HOME** button between BACK and PLAYING on the browse pages: one tap goes straight back to Select Music, however deep you are.
+
+## 0.24.0
+- The name and version show for a moment at start-up. If there is no memory card, the start-up screen says so.
+- **ABOUT** at the end of the Select Music page: version, build date, memory card size and free space, libraries, output, Wi-Fi network, free memory, and credits.
+
+## 0.23.2
+- Weather: the bottom line no longer gets cut off by the round screen. It is now two short lines, "UPDATED 7:15 AM" and the Open-Meteo credit.
+
+## 0.23.0
+- **Weather.** A new WEATHER row on the Select Music page shows the weather now, the next 12 hours and the next 7 days. Turn the knob or swipe to change page.
+  - Wi-Fi is on only while the forecast is being fetched, and only while the weather screen is open. Music keeps playing.
+  - Forecasts come from [Open-Meteo](https://open-meteo.com) (free, no account).
+  - Your town and units go in `Music_Library/weather.txt`, which is created on first use. If no town is set, the player works out your location from your internet address.
+
 ## 0.20.3
 - After the Wi-Fi file manager, only the libraries that changed are updated, and songs already indexed keep their entries, so it takes seconds rather than minutes. RESCAN still does a full rescan.
 - Library scans skip a per-file check, so RESCAN is faster too.

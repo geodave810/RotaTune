@@ -584,3 +584,19 @@ bool wifiManagerFolderChanged(const char *libraryFolder) {
   for (int i = 0; i < changedCount; ++i) if (!strcasecmp(changedLibraries[i], libraryFolder)) return true;
   return false;
 }
+
+// ------------------------------------------------- v0.23.0: station only
+bool wifiStationBegin() {
+  if (!wifiManagerConfigured()) return false;
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(WIFI_HOSTNAME);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  return true;
+}
+
+bool wifiStationConnected() { return WiFi.status() == WL_CONNECTED; }
+
+void wifiStationEnd() {
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}

@@ -16,7 +16,9 @@ This guide explains how to use the player day to day. To install the firmware, s
 7. [Bluetooth speakers and earbuds](#7-bluetooth-speakers-and-earbuds)
 8. [Changing colours and text size](#8-changing-colours-and-text-size)
 9. [Adding or changing music](#9-adding-or-changing-music)
-10. [Troubleshooting](#10-troubleshooting)
+10. [Weather](#10-weather)
+11. [About](#11-about)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -33,6 +35,7 @@ Most browse screens have the same controls along the top:
 | Button | What it does |
 |---|---|
 | **BACK** | Goes back one level. |
+| **HOME** | Goes straight back to the Select Music page, however deep you are. It appears between BACK and PLAYING on every page except Select Music itself. |
 | **PLAYING** | Returns to the playing screen. This only works once something is playing. |
 | **SHUF** | Turns shuffle on or off (see [section 5](#5-shuffle-and-repeat)). |
 | **SETTINGS** | Opens the colour and text-size settings. |
@@ -44,7 +47,9 @@ A list shows 5 rows at a time. **PREV** and **NEXT** at the bottom change the pa
 
 ![Select Music](images/01_select_music.png)
 
-When the player starts, it looks at the folders inside `Music_Library` on the SD card. Each folder is a **library**: for example, one for each family member, or one for music and one for audiobooks.
+When the player starts, it shows its name and version for a moment. If there is no memory card, it says so there.
+
+It then looks at the folders inside `Music_Library` on the SD card. Each folder is a **library**: for example, one for each family member, or one for music and one for audiobooks.
 
 The first time it sees a library, the player reads every song in it and saves an **index**, a list of artists, albums and tracks. The screen shows `COUNTING ... FILES` and then `SCANNING ...`, with a progress bar. A large library takes several minutes. After that the player uses the saved index and starts quickly.
 
@@ -53,9 +58,11 @@ The **Select Music** page lists:
 - **PLAYLISTS**.
 - The current output, **OUTPUT  WIRED** or **OUTPUT  BLUETOOTH**.
 - **SCREEN OFF**, the screen-off time (see below).
+- **WEATHER** (see [Weather](#10-weather)).
 - **WI-FI FILE MANAGER** (see [section 9](#9-adding-or-changing-music)).
+- **ABOUT** (see [About](#11-about)).
 
-With three or more libraries, the last rows are on page 2.
+The list is longer than one page, so the last rows are on the next pages.
 
 ### Screen off
 
@@ -311,7 +318,55 @@ Rescanning reads every library again, which takes a while for large collections.
 
 **Song information:** browsing by artist uses the song tags. Songs with missing tags are easier to find with Browse Folders. Tidying the tags on a computer (artist, album, track number) gives the best results.
 
-## 10. Troubleshooting
+## 10. Weather
+
+Tap **WEATHER** on the Select Music page. The player joins your Wi-Fi just long enough to fetch the forecast, then turns Wi-Fi off again. Music keeps playing. The weather comes from [Open-Meteo](https://open-meteo.com), which is free and needs no account. You need the same `wifi_credentials.h` as the Wi-Fi file manager (see [Adding or changing music](#9-adding-or-changing-music)).
+
+Turn the knob, or swipe left or right, to move between three pages:
+
+| Page | Shows |
+|---|---|
+| Now | Temperature, feels-like, conditions, today's high and low, wind and humidity |
+| Next 12 hours | Every two hours: time, conditions, temperature and chance of rain |
+| Next 7 days | Day, conditions, high and low, and chance of rain |
+
+![Weather now](images/25_weather_now.png)
+![Next 12 hours](images/26_weather_hours.png)
+![Next 7 days](images/27_weather_days.png)
+
+- The bottom line shows when the forecast was updated. Tap it to update now.
+- If you open the weather again within 30 minutes, it shows the last forecast straight away without using Wi-Fi. While the screen stays open, it updates itself every 30 minutes.
+- **BACK**, or pressing and holding the screen, returns to the player.
+- The weather can't be fetched while the Wi-Fi file manager is on, and the file manager waits until a weather update has finished.
+
+### Setting your town and units
+
+The first time you open the weather, the player creates `Music_Library/weather.txt` on the memory card:
+
+```
+location =
+units = F
+```
+
+- **location** is your town, for example `Columbus, OH`, `Springfield, Illinois` or `London, United Kingdom`. A state, region or country after the comma helps pick the right town when several share a name. If you leave it empty, the player works out roughly where you are from your internet address. That is usually right to the nearest city or region, but not always.
+- **units** is `F` for °F and mph, or `C` for °C and km/h.
+
+To change it, download `weather.txt` with the Wi-Fi file manager, edit it on your computer, and upload it again. The player looks up the town once and remembers it until you change the file.
+
+## 11. About
+
+Tap **ABOUT**, the last row on the Select Music page, to see:
+
+- The version number and the date the firmware was built.
+- The memory card's size and free space.
+- How many music libraries there are, the current output, and the Wi-Fi network the player is set up for.
+- How much memory is free (useful if something goes wrong).
+
+Turn the knob or swipe to see the second page, the credits. **BACK**, or pressing and holding the screen, returns to the player.
+
+![About](images/28_about.png)
+
+## 12. Troubleshooting
 
 | Problem | What to try |
 |---|---|

@@ -114,11 +114,16 @@ def browser_base(heading, shuffle=False, repeat="OFF", show_rescan=False):
     s = Screen(DEEP_NAVY)
     # heading: width 180, centred, y=20, font 18, pad 6/2
     hh = 22 + 4
-    s.rect(top_mid(180, 0), 20, 180, hh, LIB_HDR_BG, 6)
+    s.rect(top_mid(180, 0), 20, 180, hh, LIB_HDR_BG, hh // 2)   # v0.24.2: round ends
     s.text(heading, top_mid(180, 0) + 6, 20, 168, hh, 18, LIB_HDR_TX)
-    # BACK / PLAYING
-    s.button(top_mid(72, -48), 50, 72, 34, CTRL_BG, "BACK", CTRL_TX, 16, 9)
-    s.button(top_mid(84, 48), 50, 84, 34, CTRL_BG, "PLAYING", CTRL_TX, 16, 9)
+    # BACK / PLAYING, and HOME between them away from Select Music (v0.24.1)
+    if heading == "SELECT MUSIC":
+        s.button(top_mid(72, -48), 50, 72, 34, CTRL_BG, "BACK", CTRL_TX, 16, 9)
+        s.button(top_mid(84, 48), 50, 84, 34, CTRL_BG, "PLAYING", CTRL_TX, 16, 9)
+    else:
+        s.button(top_mid(64, -70), 50, 64, 34, CTRL_BG, "BACK", CTRL_TX, 16, 9)
+        s.button(top_mid(64, 0), 50, 64, 34, CTRL_BG, "HOME", CTRL_TX, 16, 9)
+        s.button(top_mid(80, 78), 50, 80, 34, CTRL_BG, "PLAYING", CTRL_TX, 16, 9)
     # SHUF / SETTINGS / RPT
     s.button(top_mid(102, 0), 88, 102, 28, CTRL_BG, "SETTINGS", CTRL_TX, 16, 8)
     on = shuffle
@@ -134,10 +139,12 @@ def browser_base(heading, shuffle=False, repeat="OFF", show_rescan=False):
 
 def browser_rows(s, rows, page, pages, library=False):
     bg, tx, px = (LIB_BG, LIB_TX, 20) if library else (ENTRY_BG, ENTRY_TX, 18)
+    widths = [336, 336, 336, 330, 296]          # v0.24.3: centred, lower rows narrower
     for i, label in enumerate(rows[:5]):
-        x, y = 8 + 4 + 4, 116 + 4 + i * 33
-        s.rect(x, y, 336, 30, bg, 8)
-        s.text(label, x + 13 + 8, y, 308, 30, px, tx, align="left")
+        w = widths[i]
+        x, y = 8 + 4 + (336 - w) // 2, 116 + 4 + i * 33
+        s.rect(x, y, w, 30, bg, 8)
+        s.text(label, x + 13 + 8, y, w - 28, 30, px, tx, align="left")
     # PREV / page / NEXT
     s.button(76, 294, 70, 30, NAV_BG, "PREV", NAV_TX, 16)
     s.button(214, 294, 70, 30, NAV_BG, "NEXT", NAV_TX, 16)
@@ -335,7 +342,7 @@ def scr_playing(path, style="MIRROR", bt=False, state="PLAYING", show_name=False
 # ---------------------------------------------------------------- settings
 def scr_settings(path):
     s = Screen(0x080D13)
-    s.text("PLAYER APPEARANCE", 0, 4, 360, 17, 14, 0xFFFFFF)
+    s.text("APPEARANCE", 0, 8, 360, 17, 14, 0xFFFFFF)
     s.text("Library choices  (2/9)", 0, 27, 360, 17, 14, 0xDCE6F1)
     sb = 0x24465F
     s.button(top_mid(72, -88), 48, 72, 27, sb, "< PREV", 0xFFFFFF, 14, 7)
@@ -367,6 +374,25 @@ def scr_settings(path):
     s.finish(path)
 
 
+def make_overview(out):
+    """00_overview.png: six screens in a 3 x 2 grid with captions."""
+    import os
+    tiles = [("01_select_music.png", "Select music"), ("05_album_tracks.png", "Album tracks"),
+             ("06_now_playing.png", "Now playing"), ("12_playlists.png", "Playlists"),
+             ("14_output.png", "Bluetooth output"), ("15_settings.png", "Appearance settings")]
+    cw, ch, size = 500, 530, 440
+    sheet = Image.new("RGB", (cw * 3, ch * 2), (24, 26, 30))
+    d = ImageDraw.Draw(sheet)
+    cap = ImageFont.truetype(FONT, 28)
+    for k, (name, caption) in enumerate(tiles):
+        im = Image.open(os.path.join(out, name)).convert("RGBA").resize((size, size), Image.LANCZOS)
+        cx, cy = (k % 3) * cw, (k // 3) * ch
+        sheet.paste(im, (cx + (cw - size) // 2, cy + 20), im)
+        tw = d.textlength(caption, font=cap)
+        d.text((cx + (cw - tw) / 2, cy + size + 30), caption, font=cap, fill=(220, 224, 230))
+    sheet.save(os.path.join(out, "00_overview.png"))
+
+
 if __name__ == "__main__":
     import os, sys
     out = sys.argv[1] if len(sys.argv) > 1 else "."
@@ -389,4 +415,5 @@ if __name__ == "__main__":
     scr_playlist(j("13_playlist.png"))
     scr_output(j("14_output.png"))
     scr_settings(j("15_settings.png"))
+    make_overview(out)
     print("done")

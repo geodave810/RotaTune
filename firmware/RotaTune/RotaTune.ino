@@ -1,6 +1,59 @@
 /*
-  RotaTune v0.20.3 - quick library update after Wi-Fi, Bluetooth off during Wi-Fi
+  RotaTune v0.24.3 - list rows centred and inside the round screen
   An MP3 music player for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8
+
+  v0.24.3 changes (from v0.24.2):
+  - The five list rows on the browse pages are centred (they sat 4 px to the
+    right), and the bottom two are narrower (330 and 296 px) so their corners
+    are no longer cut off by the round screen.
+
+  Earlier (v0.24.2): headings fit the round screen
+
+  v0.24.2 changes (from v0.24.1):
+  - The heading on the browse pages (SELECT MUSIC, album names, PLAYLISTS,
+    OUTPUT ...) has fully round ends, so its corners no longer poke outside
+    the round screen.
+  - The settings screen title is "APPEARANCE", a little lower (y 8), so it is
+    no longer cut off at the top.
+
+  Earlier (v0.24.1): HOME button
+
+  v0.24.1 changes (from v0.24.0):
+  - HOME between BACK and PLAYING on every browse page except Select Music
+    itself: one tap goes straight back to Select Music, however deep you are.
+    (In playlist add mode it stays in add mode, at its top page.)
+
+  Earlier (v0.24.0): start-up screen with the version, About screen
+
+  v0.24.0 changes (from v0.23.2):
+  - The name and version show for 1.5 s at start-up (longer if starting takes
+    longer). Without a memory card it says so there.
+  - ABOUT row at the end of the Select Music page (about.cpp/.h): version,
+    build date, memory card size and free space, libraries, output, Wi-Fi
+    network, free memory; second page credits.
+
+  Earlier (v0.23.2): weather footer fits the round screen
+
+  v0.23.2 changes (from v0.23.1; this file only changes this header and
+  PLAYER_VERSION, the rest is in weather.cpp): the weather screen's bottom line
+  is split in two ("UPDATED 7:15 AM", then "OPEN-METEO.COM"), long messages are
+  shortened to fit, and the hour and day rows sit a little closer together.
+
+  Earlier (v0.23.0): weather screen
+
+  v0.23.0 changes (from v0.22.2):
+  - WEATHER row on the Select Music page (weather.cpp/.h): now, the next 12
+    hours and the next 7 days, from Open-Meteo (free, no key, plain http).
+    Wi-Fi is on only while the weather is being fetched, and only while the
+    weather screen is open. Shown again without Wi-Fi if under 30 minutes old.
+  - Place and units in Music_Library/weather.txt (made on first use); with no
+    place there it is worked out from the internet address (ip-api.com).
+  - The weather screen draws into the arcade's picture (arcadeOpenApp), so it
+    uses no extra LVGL memory. Music keeps playing.
+  - wifi_manager: wifiStationBegin/Connected/End (join only, no web server).
+  - The arcade canvas has a double-size text size (6) for the temperature.
+
+  Earlier (v0.20.3): quick library update after Wi-Fi, Bluetooth off during Wi-Fi
 
   v0.20.3 changes (from v0.20.2):
   - Closing the Wi-Fi file manager no longer rescans every library. Only the
@@ -319,6 +372,17 @@
 #include "cst816.h"
 #include "album_art.h"   // v0.19.0
 #include "wifi_manager.h"   // v0.20.0
+#include "arcade.h"   // v0.21.0
+#include "weather.h"  // v0.23.0
+#include "about.h"    // v0.24.0
+// v0.24.0: the games are only in the private build. With arcade_games.h (and
+// its files) in the sketch folder, the GAMES row appears; without, it doesn't.
+#if __has_include("arcade_games.h")
+#define ROTATUNE_GAMES 1
+void arcadeOpen();
+#else
+#define ROTATUNE_GAMES 0
+#endif
 
 // ----------------------- Display color configuration --------------------
 // All palette values use RGB888: 0xRRGGBB. lv_color_hex() converts them
@@ -401,7 +465,7 @@ static constexpr int BOARD_ENCODER_A = 8;
 static constexpr int BOARD_ENCODER_B = 7;
 static constexpr int VOLUME_STEP = 2;
 
-static constexpr char PLAYER_VERSION[] = "0.20.3";
+static constexpr char PLAYER_VERSION[] = "0.24.3";
 
 // ---------------------- User interface color settings ------------------
 // Written by Waveshare_Color_Customizer_v0.1.2 to this SD-card file.
@@ -752,16 +816,20 @@ static lv_obj_t *settingsMakeButton(lv_obj_t *parent,const char *caption,int w,i
   lv_obj_t *l=lv_label_create(b); lv_label_set_text(l,caption); lv_obj_center(l);
   return b;
 }
+static constexpr int SETTINGS_TITLE_TOP = 8;   // v0.24.2 (was PlayerUIConfig::SETTINGS_TITLE_Y = 4)
+
 static void createPlayerSettingsScreen() {
   settingsScreen=lv_obj_create(nullptr);
   lv_obj_clear_flag(settingsScreen,LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(settingsScreen,lv_color_hex(0x080D13),LV_PART_MAIN);
   lv_obj_set_style_bg_opa(settingsScreen,LV_OPA_COVER,LV_PART_MAIN);
   lv_obj_t *title=lv_label_create(settingsScreen);
-  lv_label_set_text(title,"PLAYER APPEARANCE");
+  // v0.24.2: "PLAYER APPEARANCE" at y 4 was wider than the round screen there;
+  // a shorter title a little lower fits inside the circle.
+  lv_label_set_text(title,"APPEARANCE");
   lv_obj_set_style_text_color(title,lv_color_hex(0xFFFFFF),LV_PART_MAIN);
   lv_obj_set_style_text_font(title,&lv_font_montserrat_14,LV_PART_MAIN);
-  lv_obj_align(title,LV_ALIGN_TOP_MID,0,PlayerUIConfig::SETTINGS_TITLE_Y);
+  lv_obj_align(title,LV_ALIGN_TOP_MID,0,SETTINGS_TITLE_TOP);
   settingsElementLabel=lv_label_create(settingsScreen);
   lv_obj_set_style_text_color(settingsElementLabel,lv_color_hex(0xDCE6F1),LV_PART_MAIN);
   lv_obj_set_style_text_font(settingsElementLabel,&lv_font_montserrat_14,LV_PART_MAIN);
@@ -888,6 +956,14 @@ static constexpr int SETTINGS_CENTRE_X    = 0;
 static constexpr int SHUF_RPT_WIDTH       = 98;    // v0.17.7 (was 80)
 static constexpr int SHUF_RPT_CENTRE_X    = 104;   // v0.17.7 (was 110)
 static lv_obj_t *browserRescanButton = nullptr;
+// v0.24.1: HOME button between BACK and PLAYING (hidden on Select Music itself).
+static lv_obj_t *browserBackButton = nullptr, *browserHomeButton = nullptr, *browserPlayingButton = nullptr;
+static constexpr int TOP_BUTTON_GAP = 6;
+static constexpr int TOP_HOME_WIDTH = 64;
+static constexpr int TOP_BACK_WIDTH_3 = 64;      // with HOME showing
+static constexpr int TOP_PLAYING_WIDTH_3 = 80;
+static constexpr int TOP_BACK_X_3 = -(TOP_HOME_WIDTH / 2 + TOP_BUTTON_GAP + TOP_BACK_WIDTH_3 / 2);       // -70
+static constexpr int TOP_PLAYING_X_3 = TOP_HOME_WIDTH / 2 + TOP_BUTTON_GAP + TOP_PLAYING_WIDTH_3 / 2;    // +78
 static lv_obj_t *browserRescanLabel = nullptr;     // v0.17.3: shows CONFIRM? after the first tap
 static uint32_t rescanArmedUntilMs = 0;
 
@@ -895,6 +971,11 @@ static uint32_t rescanArmedUntilMs = 0;
 // viewed; the library is not globally indexed at startup.
 static constexpr size_t MAX_BROWSER_ENTRIES = 128;
 static constexpr size_t BROWSER_VISIBLE_ROWS = 5;
+// v0.24.3: row widths, top to bottom. The list's inside is 344 - 2 x 4 = 336 px;
+// rows 4 and 5 are narrower because the screen is narrower down there
+// (row 5's lower corners would otherwise be cut off by about 20 px each side).
+static constexpr int BROWSER_LIST_CONTENT_WIDTH = PlayerUIConfig::LIBRARY_LIST_WIDTH - 8;
+static constexpr int BROWSER_ROW_WIDTHS[BROWSER_VISIBLE_ROWS] = { 336, 336, 336, 330, 296 };
 static constexpr size_t BROWSER_PAGE_SIZE = BROWSER_VISIBLE_ROWS;
 static size_t browserPage = 0;
 // Preserve the parent folder and its page while drilling down through the library.
@@ -946,7 +1027,17 @@ static lv_obj_t *playlistNameTextArea = nullptr;
 static lv_obj_t *playlistNameKeyboard = nullptr;
 
 enum PlaylistRowKind : uint16_t { PR_NEW = 1, PR_OPEN, PR_PLAY, PR_ADD, PR_DELETE, PR_TRACK };
-enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS, RR_SCREEN /* v0.19.1 */, RR_WIFI /* v0.20.0 */ };
+enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS, RR_SCREEN /* v0.19.1 */, RR_WIFI /* v0.20.0 */, RR_GAMES /* v0.21.0 */, RR_WEATHER /* v0.23.0 */, RR_ABOUT /* v0.24.0 */ };
+// v0.21.0: arcade screen (created when opened, deleted when closed).
+static lv_obj_t *gameScreen = nullptr, *gameImage = nullptr;
+static volatile bool gamesOpenRequested = false;
+static volatile bool weatherOpenRequested = false;   // v0.23.0
+static volatile bool aboutOpenRequested = false;     // v0.24.0
+// v0.24.0: which full-screen app the arcade picture shows.
+static constexpr uint8_t APP_GAMES = 0, APP_WEATHER = 1, APP_ABOUT = 2;
+static uint8_t appShowing = APP_GAMES;
+static const char *const APP_NAMES[] = { "[GAMES] Arcade", "[WEATHER] Weather", "[ABOUT] About" };
+static bool arcadeReady = false, musicPausedForGames = false;
 // v0.20.0: Wi-Fi file manager screen (created when opened, deleted when closed).
 static lv_obj_t *wifiScreen = nullptr, *wifiStateLabel = nullptr, *wifiAddressLabel = nullptr,
                 *wifiIpLabel = nullptr, *wifiStatusLabel = nullptr;
@@ -2171,6 +2262,12 @@ static void volumeLineEvent(lv_event_t *event) {   // v0.17.2
   noteUiEvent("Volume line (Output page)");
 }
 
+static void browserHomeEvent(lv_event_t *event) {   // v0.24.1
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+  pendingBrowserSelection = -8; // straight back to Select Music
+  noteUiEvent("Home");
+}
+
 static void browserNowPlayingEvent(lv_event_t *event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
   pendingBrowserSelection = -4; // return to playback screen
@@ -2744,9 +2841,20 @@ static void populateFolderEntries() {
       addBrowserEntry(label, "", false);
       browserEntries[browserEntryCount - 1].isAction = true;
       browserEntries[browserEntryCount - 1].trackNumber = RR_SCREEN;
+      addBrowserEntry("WEATHER", "", false);              // v0.23.0
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_WEATHER;
+#if ROTATUNE_GAMES
+      addBrowserEntry("GAMES", "", false);                // v0.21.0
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_GAMES;
+#endif
       addBrowserEntry("WI-FI FILE MANAGER", "", false);   // v0.20.0
       browserEntries[browserEntryCount - 1].isAction = true;
       browserEntries[browserEntryCount - 1].trackNumber = RR_WIFI;
+      addBrowserEntry("ABOUT", "", false);                // v0.24.0
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_ABOUT;
     }
     browserTotalEntries = browserEntryCount;
     return;
@@ -3361,6 +3469,24 @@ static void refreshBrowserScreen() {
     if (browserView == BROWSER_ROOT) lv_obj_clear_flag(browserRescanButton, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(browserRescanButton, LV_OBJ_FLAG_HIDDEN);
   }
+  // v0.24.1: three buttons (BACK, HOME, PLAYING) away from Select Music, two on it.
+  if (browserHomeButton && browserBackButton && browserPlayingButton) {
+    bool home = browserView != BROWSER_ROOT;
+    const int y = PlayerUIConfig::BROWSER_BACK_Y;
+    if (home) {
+      lv_obj_clear_flag(browserHomeButton, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_width(browserBackButton, TOP_BACK_WIDTH_3);
+      lv_obj_align(browserBackButton, LV_ALIGN_TOP_MID, TOP_BACK_X_3, y);
+      lv_obj_set_width(browserPlayingButton, TOP_PLAYING_WIDTH_3);
+      lv_obj_align(browserPlayingButton, LV_ALIGN_TOP_MID, TOP_PLAYING_X_3, y);
+    } else {
+      lv_obj_add_flag(browserHomeButton, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_width(browserBackButton, PlayerUIConfig::BROWSER_BACK_WIDTH);
+      lv_obj_align(browserBackButton, LV_ALIGN_TOP_MID, PlayerUIConfig::BROWSER_BACK_X, y);
+      lv_obj_set_width(browserPlayingButton, PlayerUIConfig::BROWSER_PLAYING_WIDTH);
+      lv_obj_align(browserPlayingButton, LV_ALIGN_TOP_MID, PlayerUIConfig::BROWSER_PLAYING_X, PlayerUIConfig::BROWSER_PLAYING_Y);
+    }
+  }
   bool letters = (browserView == BROWSER_LETTERS);
   if (browserLetterPanel) {
     if (letters) lv_obj_clear_flag(browserLetterPanel, LV_OBJ_FLAG_HIDDEN);
@@ -3437,6 +3563,7 @@ static void createBrowserScreen() {
 
   // Shared circular-safe header used by the owner, artist, and album screens.
   lv_obj_t *back = lv_btn_create(browserScreen);
+  browserBackButton = back;
   if (back) {
     lv_obj_set_size(back, PlayerUIConfig::BROWSER_BACK_WIDTH, PlayerUIConfig::BROWSER_BACK_HEIGHT);
     lv_obj_align(back, LV_ALIGN_TOP_MID, PlayerUIConfig::BROWSER_BACK_X, PlayerUIConfig::BROWSER_BACK_Y);
@@ -3448,7 +3575,21 @@ static void createBrowserScreen() {
     if (backText) { lv_label_set_text(backText, "BACK"); lv_obj_center(backText); lv_obj_set_style_text_color(backText, lv_color_hex(uiBrowserControlText), LV_PART_MAIN); lv_obj_set_style_text_font(backText, playerFont(uiFontBrowserControl), LV_PART_MAIN); }
   }
 
+  browserHomeButton = lv_btn_create(browserScreen);    // v0.24.1
+  if (browserHomeButton) {
+    lv_obj_set_size(browserHomeButton, TOP_HOME_WIDTH, PlayerUIConfig::BROWSER_BACK_HEIGHT);
+    lv_obj_align(browserHomeButton, LV_ALIGN_TOP_MID, 0, PlayerUIConfig::BROWSER_BACK_Y);
+    lv_obj_set_style_bg_color(browserHomeButton, lv_color_hex(uiBrowserControlBg), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(browserHomeButton, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(browserHomeButton, 9, LV_PART_MAIN);
+    lv_obj_add_event_cb(browserHomeButton, browserHomeEvent, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_flag(browserHomeButton, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *homeText = lv_label_create(browserHomeButton);
+    if (homeText) { lv_label_set_text(homeText, "HOME"); lv_obj_center(homeText); lv_obj_set_style_text_color(homeText, lv_color_hex(uiBrowserControlText), LV_PART_MAIN); lv_obj_set_style_text_font(homeText, playerFont(uiFontBrowserControl), LV_PART_MAIN); }
+  }
+
   lv_obj_t *now = lv_btn_create(browserScreen);
+  browserPlayingButton = now;
   if (now) {
     lv_obj_set_size(now, PlayerUIConfig::BROWSER_PLAYING_WIDTH, PlayerUIConfig::BROWSER_PLAYING_HEIGHT);
     lv_obj_align(now, LV_ALIGN_TOP_MID, PlayerUIConfig::BROWSER_PLAYING_X, PlayerUIConfig::BROWSER_PLAYING_Y);
@@ -3526,7 +3667,7 @@ static void createBrowserScreen() {
     lv_obj_set_style_bg_opa(browserHeading, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_pad_hor(browserHeading, 6, LV_PART_MAIN);
     lv_obj_set_style_pad_ver(browserHeading, 2, LV_PART_MAIN);
-    lv_obj_set_style_radius(browserHeading, 6, LV_PART_MAIN);
+    lv_obj_set_style_radius(browserHeading, LV_RADIUS_CIRCLE, LV_PART_MAIN);   // v0.24.2: round ends keep the corners inside the screen
     lv_obj_set_style_text_font(browserHeading, playerFont(uiFontLibraryHeader), LV_PART_MAIN);
     lv_obj_align(browserHeading, LV_ALIGN_TOP_MID, 0, 20);
   }
@@ -3553,8 +3694,11 @@ static void createBrowserScreen() {
       break;
     }
     browserRowButtons[i] = button;
-    lv_obj_set_size(button, PlayerUIConfig::LIBRARY_BUTTON_WIDTH, PlayerUIConfig::LIBRARY_BUTTON_HEIGHT);
-    lv_obj_set_pos(button, PlayerUIConfig::LIBRARY_BUTTON_X, (lv_coord_t)(i * PlayerUIConfig::LIBRARY_BUTTON_ROW_STEP));
+    // v0.24.3: centred (they were 4 px right of centre), and the lower rows
+    // narrower so their corners stay inside the round screen.
+    const int rowWidth = BROWSER_ROW_WIDTHS[i];
+    lv_obj_set_size(button, rowWidth, PlayerUIConfig::LIBRARY_BUTTON_HEIGHT);
+    lv_obj_set_pos(button, (BROWSER_LIST_CONTENT_WIDTH - rowWidth) / 2, (lv_coord_t)(i * PlayerUIConfig::LIBRARY_BUTTON_ROW_STEP));
     lv_obj_set_style_bg_color(button, lv_color_hex(uiBrowserControlBg), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_BROWSER_ENTRY_PRESSED_BG), LV_PART_MAIN | LV_STATE_PRESSED);
@@ -3564,7 +3708,7 @@ static void createBrowserScreen() {
     lv_obj_t *text = lv_label_create(button);
     browserRowLabels[i] = text;
     if (text) {
-      lv_obj_set_width(text, PlayerUIConfig::LIBRARY_BUTTON_LABEL_WIDTH);
+      lv_obj_set_width(text, rowWidth - (PlayerUIConfig::LIBRARY_BUTTON_WIDTH - PlayerUIConfig::LIBRARY_BUTTON_LABEL_WIDTH));
       lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
       lv_obj_set_style_text_color(text, lv_color_hex(uiBrowserControlText), LV_PART_MAIN);
       lv_obj_set_style_text_font(text, playerFont(uiFontBrowserControl), LV_PART_MAIN);
@@ -3818,6 +3962,16 @@ static void handleBrowserSelection() {
     return;
   }
   if (selection == -2) { showBrowser(); return; }
+  if (selection == -8) {                                        // v0.24.1: HOME
+    playlistDeleteArmed = false;
+    tracksFromAlbumIndex = false;
+    browserView = BROWSER_ROOT;
+    strlcpy(browsePath, MUSIC_ROOT, sizeof(browsePath));
+    browserHistoryDepth = 0;
+    browserPage = 0;
+    showBrowser();
+    return;
+  }
   if (selection == -3) {
     if (playlistAddMode && browserView == BROWSER_ROOT) { endPlaylistAddMode(); return; }   // v0.17.2
     browserPage = 0;
@@ -3883,6 +4037,18 @@ static void handleBrowserSelection() {
       browserView = BROWSER_PLAYLISTS;
       browserPage = 0;
       showBrowser();
+      return;
+    }
+    if (chosen.isAction && chosen.trackNumber == RR_ABOUT) {    // v0.24.0
+      aboutOpenRequested = true;
+      return;
+    }
+    if (chosen.isAction && chosen.trackNumber == RR_WEATHER) {  // v0.23.0
+      weatherOpenRequested = true;
+      return;
+    }
+    if (chosen.isAction && chosen.trackNumber == RR_GAMES) {    // v0.21.0
+      gamesOpenRequested = true;
       return;
     }
     if (chosen.isAction && chosen.trackNumber == RR_WIFI) {     // v0.20.0
@@ -3990,6 +4156,101 @@ static void handleBrowserSelection() {
 }
 
 // --------------------------- LVGL screen -------------------------------
+// ===================== v0.21.0: arcade =====================================
+static void gameTouchEvent(lv_event_t *e) {           // LVGL task: hand the touch to the arcade
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t p;
+  lv_indev_get_point(indev, &p);
+  switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED: arcadeTouchPressed(p.x, p.y); break;
+    case LV_EVENT_PRESSING: arcadeTouchMoved(p.x, p.y); break;
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_PRESS_LOST: arcadeTouchReleased(p.x, p.y); break;
+    default: break;
+  }
+}
+
+static void setMusicPausedForGames(bool pause) {
+  if (pause && !musicPausedForGames && playerStarted && player.isActive()) {
+    PlayerLock lock;
+    player.setActive(false);
+    pausedByUser = true;
+    trackChanged = true;
+    musicPausedForGames = true;
+    Serial.println("[GAMES] Music paused");
+  } else if (!pause && musicPausedForGames) {
+    PlayerLock lock;
+    player.setActive(true);
+    pausedByUser = false;
+    trackChanged = true;
+    musicPausedForGames = false;
+    Serial.println("[GAMES] Music resumed");
+  }
+}
+
+static void openApp(uint8_t which) {                 // v0.24.0: games, weather or about
+  if (gameScreen) return;
+  if (!arcadeReady) {
+    arcadeReady = arcadeBegin();
+    if (!arcadeReady) { Serial.println("[GAMES] Not enough PSRAM for the arcade"); return; }
+  }
+  if (!lcd_lvgl_lock(1000)) return;
+  gameScreen = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(gameScreen, lv_color_hex(0x000000), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(gameScreen, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_clear_flag(gameScreen, LV_OBJ_FLAG_SCROLLABLE);
+  gameImage = lv_img_create(gameScreen);
+  lv_img_set_src(gameImage, arcadeImage());
+  lv_obj_set_pos(gameImage, 0, 0);
+  lv_obj_add_flag(gameImage, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_clear_flag(gameImage, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(gameImage, gameTouchEvent, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(gameImage, gameTouchEvent, LV_EVENT_PRESSING, nullptr);
+  lv_obj_add_event_cb(gameImage, gameTouchEvent, LV_EVENT_RELEASED, nullptr);
+  lv_obj_add_event_cb(gameImage, gameTouchEvent, LV_EVENT_PRESS_LOST, nullptr);
+  lcd_lvgl_unlock();
+  appShowing = which;
+  if (which == APP_WEATHER) weatherOpen();          // draws into the picture
+  else if (which == APP_ABOUT) {
+    AboutInfo info;
+    info.version = PLAYER_VERSION;
+    info.built = __DATE__;
+    info.libraries = (uint8_t)MUSIC_LIBRARY_COUNT;
+    info.bluetooth = outputMode == OUTPUT_BLUETOOTH;
+    aboutOpen(info);
+  }
+#if ROTATUNE_GAMES
+  else arcadeOpen();                                // the arcade menu
+#endif
+  if (lcd_lvgl_lock(1000)) { lv_scr_load(gameScreen); lcd_lvgl_unlock(); }
+  browserVisible = false;
+  if (which == APP_GAMES) setMusicPausedForGames(arcadePausesMusic());
+  Serial.printf("%s open\n", APP_NAMES[which]);
+}
+
+static void closeGames() {
+  setMusicPausedForGames(false);
+  showBrowser();
+  if (lcd_lvgl_lock(1000)) {
+    lv_obj_del(gameScreen);
+    lcd_lvgl_unlock();
+  }
+  gameScreen = gameImage = nullptr;
+  Serial.printf("%s closed\n", APP_NAMES[appShowing]);
+}
+
+static void serviceGames() {
+#if ROTATUNE_GAMES
+  if (gamesOpenRequested) { gamesOpenRequested = false; openApp(APP_GAMES); }
+#endif
+  if (weatherOpenRequested) { weatherOpenRequested = false; openApp(APP_WEATHER); }
+  if (aboutOpenRequested) { aboutOpenRequested = false; openApp(APP_ABOUT); }
+  if (!gameScreen || screenAsleep) return;          // the game waits while the screen is off
+  if (!arcadeLoop(gameImage)) { closeGames(); return; }
+  if (appShowing == APP_GAMES) setMusicPausedForGames(arcadePausesMusic());   // follows the MUSIC button in the menu
+}
+
 // ===================== v0.20.0: Wi-Fi file manager screen ===================
 static void setLibraryScanUi(const char *message, uint32_t done, uint32_t total);
 static void ensureMusicLibraryIndexes(bool forceRescan);
@@ -4115,7 +4376,10 @@ static void closeWifiManager() {
 }
 
 static void serviceWifiManager() {
-  if (wifiOpenRequested) { wifiOpenRequested = false; openWifiManager(); }
+  if (wifiOpenRequested && weatherBusy()) {         // v0.23.0: wait for the weather fetch to finish with Wi-Fi
+    static uint32_t lastNote = 0;
+    if (millis() - lastNote > 2000) { lastNote = millis(); Serial.println("[WIFI] Waiting for the weather update to finish"); }
+  } else if (wifiOpenRequested) { wifiOpenRequested = false; openWifiManager(); }
   if (!wifiScreen) return;
   if (wifiStopRequested) { wifiStopRequested = false; closeWifiManager(); return; }
   wifiManagerLoop();
@@ -5291,7 +5555,7 @@ static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, 
     }
   }
 
-  if (spectrumStyle == SPEC_OFF || spectrumStyle == SPEC_ART || screenAsleep) return;   // no FFT when no bars are drawn
+  if (spectrumStyle == SPEC_OFF || spectrumStyle == SPEC_ART || screenAsleep || gameScreen) return;   // no FFT when no bars are drawn
   for (size_t i = firstOutputFrame; i < frames; ++i) {
     int32_t sample = 0;
     for (int ch = 0; ch < info.nChans; ++ch)
@@ -5392,6 +5656,7 @@ static void processEncoderEvents() {
   lastKnobActivityMs = millis();                    // v0.19.1
   if (screenAsleep) { screenWakeRequested = true; return; }   // this turn only wakes the screen
   if (wifiScreen) return;                           // v0.20.0: knob does nothing on the Wi-Fi screen
+  if (gameScreen) { arcadeKnob(steps); return; }    // v0.21.0: the knob plays the game
   // v0.17.3: on browser screens the knob turns pages (clockwise = NEXT).
   if (browserVisible && !settingsOpen && !playlistNameKeyboard) {
     size_t pages = (browserTotalEntries + BROWSER_PAGE_SIZE - 1) / BROWSER_PAGE_SIZE;
@@ -5679,6 +5944,59 @@ static Stream *nextTrack(int offset) {
 }
 
 // --------------------------- Setup --------------------------------------
+// ===================== v0.24.0: start-up screen ============================
+// Shows the name and version for at least SPLASH_MS while the player starts.
+static constexpr uint32_t SPLASH_MS = 1500;
+static lv_obj_t *splashScreen = nullptr, *splashStatus = nullptr;
+static uint32_t splashShownMs = 0;
+
+static void showSplash() {
+  if (!lcd_lvgl_lock(1000)) return;
+  splashScreen = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(splashScreen, lv_color_hex(0x000000), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(splashScreen, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_clear_flag(splashScreen, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *name = lv_label_create(splashScreen);
+  lv_label_set_text(name, "RotaTune");
+  lv_obj_set_style_text_font(name, &lv_font_montserrat_28, LV_PART_MAIN);
+  lv_obj_set_style_text_color(name, lv_color_hex(0x00F0FF), LV_PART_MAIN);
+  lv_obj_align(name, LV_ALIGN_CENTER, 0, -20);
+  lv_obj_t *ver = lv_label_create(splashScreen);
+  lv_label_set_text_fmt(ver, "VERSION %s", PLAYER_VERSION);
+  lv_obj_set_style_text_font(ver, &lv_font_montserrat_18, LV_PART_MAIN);
+  lv_obj_set_style_text_color(ver, lv_color_hex(0x9A9A9A), LV_PART_MAIN);
+  lv_obj_align(ver, LV_ALIGN_CENTER, 0, 20);
+  splashStatus = lv_label_create(splashScreen);
+  lv_label_set_text(splashStatus, "");
+  lv_obj_set_style_text_font(splashStatus, &lv_font_montserrat_16, LV_PART_MAIN);
+  lv_obj_set_style_text_color(splashStatus, lv_color_hex(0xFF5050), LV_PART_MAIN);
+  lv_obj_align(splashStatus, LV_ALIGN_CENTER, 0, 70);
+  lv_scr_load(splashScreen);
+  lcd_lvgl_unlock();
+  splashShownMs = millis();
+}
+
+static void splashMessage(const char *text) {      // e.g. no memory card
+  if (splashStatus && lcd_lvgl_lock(1000)) {
+    lv_label_set_text(splashStatus, text);
+    lv_obj_align(splashStatus, LV_ALIGN_CENTER, 0, 70);
+    lcd_lvgl_unlock();
+  }
+}
+
+static void waitForSplash() {                       // before the first real screen appears
+  if (!splashScreen) return;
+  uint32_t shown = millis() - splashShownMs;
+  if (shown < SPLASH_MS) delay(SPLASH_MS - shown);
+}
+
+static void endSplash() {                           // after another screen is loaded
+  if (splashScreen && lcd_lvgl_lock(1000)) {
+    if (lv_scr_act() != splashScreen) { lv_obj_del(splashScreen); splashScreen = splashStatus = nullptr; }
+    lcd_lvgl_unlock();
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   // v0.20.1: the two big tables go in PSRAM, before anything can use them.
@@ -5720,10 +6038,12 @@ void setup() {
   Serial.println("[LCD] Initializing SH8601 AMOLED and LVGL 8...");
   lcd_lvgl_Init();
   lcd_bl_pwm_bsp_init(LCD_PWM_MODE_255);
+  showSplash();                                    // v0.24.0
 
   Serial.println("[SD] Initializing Waveshare SDMMC driver...");
   if (!sd_card_Init()) {
     Serial.println("[ERROR] SD card mount failed; player UI cannot load without the SD card.");
+    splashMessage("NO MEMORY CARD FOUND");          // v0.24.0
     return;
   }
 
@@ -5811,9 +6131,11 @@ void setup() {
 
   if (lcd_lvgl_lock(100)) {
     createBrowserScreen();
-    lv_scr_load(browserScreen);
     lcd_lvgl_unlock();
   }
+  waitForSplash();                                 // v0.24.0: the version stays up at least 1.5 s
+  if (lcd_lvgl_lock(1000)) { lv_scr_load(browserScreen); lcd_lvgl_unlock(); }
+  endSplash();
   strlcpy(browsePath, "/sdcard/Music_Library", sizeof(browsePath));
   browserView = BROWSER_ROOT;
   browserHistoryDepth = 0;
@@ -5978,6 +6300,7 @@ void loop() {
   servicePlaylistKeyboard();
   serviceAlbumArtViews();                      // v0.19.0
   serviceWifiManager();                        // v0.20.0
+  serviceGames();                              // v0.21.0
   if (artBackgroundSaveDue) {                  // v0.19.0
     artBackgroundSaveDue = false;
     playerPrefs.begin("wsplayer", false);
