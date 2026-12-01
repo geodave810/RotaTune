@@ -1,6 +1,31 @@
 /*
-  RotaTune v0.25.2 - weather while the radio plays
+  RotaTune v0.26.0 - AAC radio stations
   An MP3 music player for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8
+
+  v0.26.0 changes:
+  - AAC internet radio (audio/aac, audio/aacp: AAC-LC and HE-AAC "AAC+").
+    The player's decoder (RotaDecoder) is the MP3 decoder plus libhelix's
+    AAC decoder; radio.cpp reports the station's codec from its headers and
+    serviceRadioCodec() switches before any audio is let through. HE-AAC v2
+    (parametric stereo, low bitrates) plays in mono. HLS (.m3u8) and MP4
+    stations show a message.
+  - The wired output follows the audio: the I2S sample rate is set to the
+    decoded rate, and mono is sent as two equal channels (wiredWritePcm).
+    Before, 48 kHz or mono streams and files played at the wrong speed
+    through the jack. Bluetooth already converted to 44.1 kHz stereo.
+  - MP3 and AAC share handleDecodedPcm() (was mp3PcmCallback).
+  - The radio waits for about 4 seconds of audio before playing, worked out
+    from the station's bitrate (16-128 KB; 64 KB if not known), instead of
+    always 64 KB: low-bitrate stations start sooner, 320 kbps ones keep a
+    longer cushion.
+  - Fixed: when changing station, the old connection could briefly reopen
+    the buffer with the old station's audio before it was cleared.
+
+  v0.25.3 changes:
+  - https:// radio stations connect. They failed with "SSL - Memory
+    allocation failed": mbedTLS needs about 40 KB and took it only from
+    internal RAM. radio.cpp now points mbedTLS's allocator at PSRAM (with
+    internal RAM as a fallback) the first time an https station plays.
 
   v0.25.2 changes:
   - The weather can start while the radio plays (it said "Not enough
@@ -389,6 +414,7 @@
 #include "sd_card_bsp.h"
 #include "AudioTools.h"
 #include "AudioTools/AudioCodecs/CodecMP3Helix.h"
+#include "AudioTools/AudioCodecs/CodecAACHelix.h"   // v0.26.0: AAC radio (libhelix's AACDecoderHelix)
 #include "driver/gpio.h"
 #include "bidi_switch_knob.h"
 #include "esp_err.h"
@@ -503,10 +529,12 @@ static constexpr int BOARD_ENCODER_A = 8;
 static constexpr int BOARD_ENCODER_B = 7;
 static constexpr int VOLUME_STEP = 2;
 
-static constexpr char PLAYER_VERSION[] = "0.25.2";
+static constexpr char PLAYER_VERSION[] = "0.26.0";
 
-// v0.25.0: internet radio. The buffer holds MP3 data (256 KB is about 16 s at
-// 128 kbps); playback starts, and restarts after running dry, at PREBUFFER.
+// v0.25.0: internet radio. The buffer holds MP3/AAC data (256 KB is about
+// 16 s at 128 kbps). v0.26.0: playback starts, and restarts after running
+// dry, once about 4 s is waiting (from the station's bitrate); PREBUFFER is
+// used when the station doesn't say its bitrate.
 static constexpr char RADIO_STATIONS_FILE[] = "/sdcard/Music_Library/radio_stations.txt";
 static constexpr size_t RADIO_BUFFER_BYTES = 256 * 1024;
 static constexpr size_t RADIO_PREBUFFER_BYTES = 64 * 1024;
@@ -1462,7 +1490,40 @@ private:
 static VfsFileStream audioFileStream;
 static AudioSourceCallback source;
 static I2SStream i2s;
-static MP3DecoderHelix decoder;
+
+// v0.26.0: the player has one decoder. It is the MP3 decoder as before, but
+// while useAac is set (an AAC radio station) the data goes to libhelix's AAC
+// decoder instead. Both hand their PCM to the same code (handleDecodedPcm).
+// useAac only changes under PlayerLock, followed by player.setStream(),
+// which calls end() and begin() so the right decoder starts fresh.
+static constexpr size_t AAC_MAX_PCM_VALUES = 2048 * 2;   // HE-AAC: 2048 samples per channel, stereo
+static void aacPcmCallback(_AACFrameInfo &info, short *pcm, size_t sampleValues, void *ref);
+
+class RotaDecoder : public MP3DecoderHelix {
+public:
+  volatile bool useAac = false;
+  bool begin() override {
+    bool ok = MP3DecoderHelix::begin();
+    if (useAac) {
+      aac.setDataCallback(aacPcmCallback);
+      aac.setMaxPCMSize(AAC_MAX_PCM_VALUES);
+      aac.begin();
+    }
+    return ok;
+  }
+  void end() override {
+    MP3DecoderHelix::end();
+    aac.end();
+  }
+  size_t write(const uint8_t *data, size_t len) override {
+    if (useAac) { aac.write(data, len); return len; }
+    return MP3DecoderHelix::write(data, len);
+  }
+private:
+  libhelix::AACDecoderHelix aac;
+};
+
+static RotaDecoder decoder;
 static AudioPlayer player(source, i2s, decoder);
 
 // ---------------- v0.16.7: audio task, player mutex, action queue -------
@@ -4025,6 +4086,7 @@ static void startSelectedPlaybackLocked() {
   if (radioMode) {                                 // v0.25.0: a song replaces the radio
     radioStop();
     radioMode = false;
+    decoder.useAac = false;                        // v0.26.0: files are MP3
     Serial.println("[RADIO] Stopped for a song");
   }
   if (shuffleOn && queueStartRandom && trackCount > 1) currentTrack = esp_random() % trackCount;   // v0.17.5
@@ -5696,29 +5758,57 @@ static void runSpectrumFft(const float *input, int sampleRate) {
   portEXIT_CRITICAL(&audioStatsMux);
 }
 
-static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, void *ref) {
-  (void)ref;
-  if (!pcm || info.nChans <= 0 || info.samprate <= 0) return;
+// v0.26.0: the wired output follows the stream: the I2S sample rate is set
+// to the decoded rate, and mono is written as two equal channels. (Before,
+// it was fixed at 44.1 kHz stereo, so 48 kHz or mono audio played at the
+// wrong speed.) Called in the audio task with playerMutex held.
+static void wiredWritePcm(const short *pcm, size_t frames, int nChans, int samprate) {
+  Print *out = decoder.getOutput();
+  if (!out || !frames) return;
+  AudioInfo info = i2s.audioInfo();                 // compare with the I2S itself, in case the
+  if ((int)info.sample_rate != samprate) {          // player reset it to its own settings
+    int was = (int)info.sample_rate;
+    info.sample_rate = samprate;
+    info.channels = 2;
+    info.bits_per_sample = 16;
+    i2s.setAudioInfo(info);
+    Serial.printf("[I2S] Wired output now %d Hz (was %d Hz)\n", samprate, was);
+  }
+  if (nChans == 2) {
+    wiredBytesWritten = wiredBytesWritten + out->write((const uint8_t *)pcm, frames * 2 * sizeof(short));
+    return;
+  }
+  static short stereo[2 * 256];
+  while (frames) {
+    size_t n = frames < 256 ? frames : 256;
+    for (size_t i = 0; i < n; ++i) stereo[2 * i] = stereo[2 * i + 1] = pcm[i];
+    wiredBytesWritten = wiredBytesWritten + out->write((const uint8_t *)stereo, n * 2 * sizeof(short));
+    pcm += n;
+    frames -= n;
+  }
+}
 
-  size_t frames = sampleValues / (size_t)info.nChans;
+// v0.26.0: shared by the MP3 and AAC decoders.
+static void handleDecodedPcm(const short *pcm, size_t sampleValues, int nChans, int samprate) {
+  if (!pcm || nChans <= 0 || nChans > 2 || samprate <= 0) return;
+
+  size_t frames = sampleValues / (size_t)nChans;
   size_t firstOutputFrame = 0;
-  {                                          // v0.25.0: the wired output expects 44.1 kHz stereo
+  {
     static int lastRate = 0, lastChans = 0;
-    if (info.samprate != lastRate || info.nChans != lastChans) {
-      lastRate = info.samprate; lastChans = info.nChans;
-      if (outputMode != OUTPUT_BLUETOOTH && (info.samprate != 44100 || info.nChans != 2))
-        Serial.printf("[AUDIO] Note: this stream is %d Hz, %d channel(s); the wired output is set for 44100 Hz stereo\n",
-                      info.samprate, info.nChans);
+    if (samprate != lastRate || nChans != lastChans) {
+      lastRate = samprate; lastChans = nChans;
+      Serial.printf("[AUDIO] Decoding %d Hz, %d channel(s)\n", samprate, nChans);
     }
   }
   uint64_t frameDurationUs = ((uint64_t)frames * 1000000ULL +
-                              (uint32_t)info.samprate / 2) / (uint32_t)info.samprate;
+                              (uint32_t)samprate / 2) / (uint32_t)samprate;
   portENTER_CRITICAL(&audioStatsMux);
   uint64_t frameStartUs = decodedTimeUs;
   decodedSampleValues += sampleValues;
   if (seekDiscardUntilUs > frameStartUs) {
     uint64_t deltaUs = seekDiscardUntilUs - frameStartUs;
-    firstOutputFrame = (size_t)((deltaUs * (uint32_t)info.samprate + 999999ULL) / 1000000ULL);
+    firstOutputFrame = (size_t)((deltaUs * (uint32_t)samprate + 999999ULL) / 1000000ULL);
     if (firstOutputFrame > frames) firstOutputFrame = frames;
   }
   decodedTimeUs += frameDurationUs;
@@ -5726,37 +5816,44 @@ static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, 
   portEXIT_CRITICAL(&audioStatsMux);
 
   if (firstOutputFrame < frames) {
-    const short *outputPcm = pcm + firstOutputFrame * (size_t)info.nChans;
+    const short *outputPcm = pcm + firstOutputFrame * (size_t)nChans;
     if (outputMode == OUTPUT_BLUETOOTH) {
       // v0.16.8: 44.1 kHz stereo to the link (blocks while its buffer is full).
-      btConvertAndQueue(outputPcm, frames - firstOutputFrame, info.nChans, (uint32_t)info.samprate);
+      btConvertAndQueue(outputPcm, frames - firstOutputFrame, nChans, (uint32_t)samprate);
     } else {
-      Print *out = decoder.getOutput();
-      size_t outputValues = (frames - firstOutputFrame) * (size_t)info.nChans;
-      if (out) wiredBytesWritten = wiredBytesWritten +
-                 out->write((const uint8_t *)outputPcm, outputValues * sizeof(short));
+      wiredWritePcm(outputPcm, frames - firstOutputFrame, nChans, samprate);
     }
   }
 
   if (spectrumStyle == SPEC_OFF || spectrumStyle == SPEC_ART || screenAsleep || gameScreen) return;   // no FFT when no bars are drawn
   for (size_t i = firstOutputFrame; i < frames; ++i) {
     int32_t sample = 0;
-    for (int ch = 0; ch < info.nChans; ++ch)
-      sample += pcm[i * info.nChans + ch];
+    for (int ch = 0; ch < nChans; ++ch)
+      sample += pcm[i * nChans + ch];
     {                                          // v0.17.4: L/R energy for LEVELS
-      int32_t l = pcm[i * info.nChans];
-      int32_t r = info.nChans > 1 ? pcm[i * info.nChans + 1] : l;
+      int32_t l = pcm[i * nChans];
+      int32_t r = nChans > 1 ? pcm[i * nChans + 1] : l;
       levelSumSqL += (double)(l * l);
       levelSumSqR += (double)(r * r);
       ++levelSumCount;
     }
     fftSamples[fftSampleCount++] =
-        (float)sample / (float)info.nChans / 32768.0f;
+        (float)sample / (float)nChans / 32768.0f;
     if (fftSampleCount >= FFT_SIZE) {
-      runSpectrumFft(fftSamples, info.samprate);
+      runSpectrumFft(fftSamples, samprate);
       fftSampleCount = 0;
     }
   }
+}
+
+static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, void *ref) {
+  (void)ref;
+  handleDecodedPcm(pcm, sampleValues, info.nChans, info.samprate);
+}
+
+static void aacPcmCallback(_AACFrameInfo &info, short *pcm, size_t sampleValues, void *ref) {   // v0.26.0
+  (void)ref;
+  handleDecodedPcm(pcm, sampleValues, info.nChans, info.sampRateOut);
 }
 
 static void resetTrackStats() {
@@ -6146,6 +6243,7 @@ static Stream *selectRadioStation(int index) {
   if (!count) return nullptr;
   if (index < 0 || (size_t)index >= count) index = 0;
   radioIndex = index;
+  decoder.useAac = false;                  // v0.26.0: MP3 until the station says otherwise (serviceRadioCodec)
   audioFileStream.close();                 // the end-of-track check only looks at files
   resetTrackStats();                       // elapsed time counts listening time
   trackDurationMs = 0;                     // no seeking
@@ -6191,11 +6289,29 @@ static void stopRadio() {
   player.setActive(false);
   radioStop();
   radioMode = false;
+  decoder.useAac = false;                  // v0.26.0
   playerStarted = false;                   // back to READY; a song starts the player again
   pausedByUser = false;
   trackChanged = true;
   resetTrackStats();
   Serial.println("[RADIO] Stopped");
+}
+
+// v0.26.0: loop(). Once the station's headers say MP3 or AAC (before any
+// audio is let through), switch the decoder to match.
+static void serviceRadioCodec() {
+  if (!radioMode || !playerStarted) return;
+  RadioCodec c = radioCodec();
+  if (c == RADIO_CODEC_NONE) return;
+  bool wantAac = c == RADIO_CODEC_AAC;
+  if (wantAac == decoder.useAac) return;
+  PlayerLock lock;
+  if (!radioMode) return;
+  decoder.useAac = wantAac;
+  bool active = player.isActive();
+  player.setStream(&radioInput());           // end() + begin(): the other decoder starts fresh
+  player.setActive(active);
+  Serial.printf("[RADIO] Decoder: %s\n", wantAac ? "AAC" : "MP3");
 }
 
 // PAUSE: stop the stream (and let go of Wi-Fi). PLAY: connect again.
@@ -6586,6 +6702,7 @@ void loop() {
   serviceOutputPage();
   serviceRadioPage();                          // v0.25.0
   radioService();                              // v0.25.2: Wi-Fi off when the radio is done
+  serviceRadioCodec();                         // v0.26.0
   servicePlaylistKeyboard();
   serviceAlbumArtViews();                      // v0.19.0
   serviceWifiManager();                        // v0.20.0

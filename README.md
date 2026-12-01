@@ -22,7 +22,7 @@ RotaTune is an independent project and is not made or endorsed by Waveshare.
 - **Bluetooth output:** find speakers, keep two saved speakers, and switch between wired and Bluetooth from the Output page. The knob sets the speaker's own volume (AVRCP). Playback continues if the speaker goes out of range.
 - **Wi-Fi file manager:** add, download, rename and delete music from a web browser on your computer, with no need to take out the SD card. Wi-Fi is only on while you use it.
 - **Weather:** current conditions, the next 12 hours and the next 7 days from Open-Meteo (free, no account). Set your town and °F or °C in `Music_Library/weather.txt`, or leave it blank to use your internet location.
-- **Internet radio:** play MP3 internet radio stations over Wi-Fi, through the jack or a Bluetooth speaker. Your stations are listed in `Music_Library/radio_stations.txt`, and a 16-second buffer rides out short Wi-Fi gaps.
+- **Internet radio:** play MP3 and AAC internet radio stations over Wi-Fi, through the jack or a Bluetooth speaker. Your stations are listed in `Music_Library/radio_stations.txt`, and a 16-second buffer rides out short Wi-Fi gaps.
 - **Screen off:** the screen turns off after a chosen time without use (default 10 minutes) while the music plays on; a touch or knob turn wakes it.
 - **Appearance settings:** change the colours and font sizes on the device. They are saved to the SD card.
 - **About screen:** shows the firmware version, build date, library versions and the Bluetooth chip's status. The version also appears briefly at start-up.
@@ -170,6 +170,6 @@ Some files come from other sources and keep their own licences:
 
 ## Status
 
-Current version: 0.25.2 (see `CHANGELOG.md`). Version 0.18.0 was the first public release.
+Current version: 0.26.0 (see `CHANGELOG.md`). Version 0.18.0 was the first public release.
 - **Tested on hardware:** wired playback, browsing, playlists, shuffle and repeat, spectrum styles, album art, Bluetooth output (two speakers and earbuds), the Wi-Fi file manager, the weather and internet radio (wired and Bluetooth).
-- **Planned:** AAC internet radio stations.
+- **Planned:** podcasts.

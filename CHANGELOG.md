@@ -1,5 +1,14 @@
 # RotaTune changelog
 
+## 0.26.0
+- **AAC radio stations** now play, including "AAC+" (HE-AAC). Very low-bitrate AAC+ stations may play in mono. HLS (`.m3u8`) and MP4 stations show a message.
+- The headphone jack now follows the music's sample rate and plays mono as stereo. Before, 48 kHz or mono stations and files played at the wrong speed through the jack. Bluetooth was already right.
+- The radio starts after about 4 seconds of audio whatever the bitrate, so low-bitrate stations start sooner and 320 kbps stations keep a bigger cushion.
+- Fixed: changing station could briefly play a moment of the old station.
+
+## 0.25.3
+- Fixed: `https://` radio stations failed with "SSL - Memory allocation failed". The secure connection now keeps its memory in PSRAM.
+
 ## 0.25.2
 - Fixed: the weather said "Not enough memory" when opened while the radio was playing. The radio now keeps its working memory in PSRAM, leaving room for the weather.
 

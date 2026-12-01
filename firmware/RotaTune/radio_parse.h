@@ -158,13 +158,14 @@ static inline bool headerValue(const char *line, const char *name, char *value, 
   return true;
 }
 
-enum ContentKind : uint8_t { CT_MP3, CT_AAC, CT_OGG, CT_PLAYLIST, CT_OTHER };
+enum ContentKind : uint8_t { CT_MP3, CT_AAC, CT_OGG, CT_PLAYLIST, CT_OTHER, CT_MP4 };
 
 static inline ContentKind classifyContentType(const char *type) {
   if (!type || !type[0]) return CT_MP3;        // no header: try it as MP3
   if (findNoCase(type, "mpegurl") || findNoCase(type, "scpls") || findNoCase(type, "x-pls") ||
       findNoCase(type, "text/") || findNoCase(type, "html")) return CT_PLAYLIST;
-  if (findNoCase(type, "aac") || findNoCase(type, "mp4")) return CT_AAC;
+  if (findNoCase(type, "mp4") || findNoCase(type, "m4a")) return CT_MP4;   // v0.26.0: AAC in an MP4 box: not a stream we can read
+  if (findNoCase(type, "aac")) return CT_AAC;                                // audio/aac, audio/aacp, audio/x-aac
   if (findNoCase(type, "ogg") || findNoCase(type, "opus") || findNoCase(type, "flac")) return CT_OGG;
   if (findNoCase(type, "mpeg") || findNoCase(type, "mp3")) return CT_MP3;
   if (findNoCase(type, "octet-stream")) return CT_MP3;

@@ -11,7 +11,8 @@
 // Lines starting with # are comments. If the file is missing it is created
 // with a starter list. A line that is only a URL uses the server's name.
 //
-// MP3 streams only for now (AAC and Ogg streams are refused with a message).
+// MP3 and AAC (ADTS: audio/aac, audio/aacp) streams. Ogg, MP4 and HLS
+// (.m3u8) streams are refused with a message.
 // http:// and https:// both work; https needs more memory while connecting.
 #pragma once
 
@@ -26,6 +27,12 @@ enum RadioState : uint8_t {
   RADIO_FAILED        // gave up; radioMessage() says why
 };
 
+enum RadioCodec : uint8_t {   // v0.26.0
+  RADIO_CODEC_NONE,           // not known yet (connecting)
+  RADIO_CODEC_MP3,
+  RADIO_CODEC_AAC             // ADTS AAC / AAC+ (audio/aac, audio/aacp)
+};
+
 struct RadioStation {
   char name[64];
   char url[224];
@@ -33,7 +40,8 @@ struct RadioStation {
 
 // Call once from setup(). bufferBytes of PSRAM are taken the first time a
 // station plays. Playback starts (and restarts after the buffer runs dry)
-// once prebufferBytes are waiting.
+// once about 4 seconds of audio are waiting, worked out from the station's
+// bitrate (v0.26.0); prebufferBytes is used when the bitrate isn't known.
 void radioBegin(const char *stationsPath, size_t bufferBytes, size_t prebufferBytes, const char *userAgent);
 
 size_t radioLoadStations();                    // (re)reads the stations file; returns the count
@@ -52,5 +60,6 @@ void radioNowPlaying(char *out, size_t capacity);   // StreamTitle from the stat
 uint8_t radioBufferPercent();                  // how full the buffer is, 0-100
 uint32_t radioChangeCount();                   // goes up when the state, station or title changes
 uint32_t radioBitrateKbps();                   // from the station's icy-br header (0 = unknown)
+RadioCodec radioCodec();                       // v0.26.0: what the station sends; known before audio flows
 
 Stream &radioInput();                          // what the audio player reads

@@ -376,7 +376,7 @@ The playing screen works a little differently for radio:
 
 On the station list, the station that is on shows **LIVE**, **LOADING**, **PAUSED**, **RETRY** or **FAILED** in front of its name. **STOP RADIO** at the top turns the radio off. Choosing any song or playlist also stops the radio.
 
-**The buffer.** The player saves up about 16 seconds of the station in its memory and starts playing when about 4 seconds are waiting. If Wi-Fi or the station has a short gap, the music carries on from the buffer and you don't hear it. If the connection drops, the player keeps playing what it has and connects again, waiting a little longer each time; after 8 failures in a row it gives up and shows **FAILED**.
+**The buffer.** The player saves up about 16 seconds of a 128 kbps station in its memory (less for higher bitrates, more for lower ones) and starts playing when about 4 seconds are waiting. If Wi-Fi or the station has a short gap, the music carries on from the buffer and you don't hear it. If the connection drops, the player keeps playing what it has and connects again, waiting a little longer each time; after 8 failures in a row it gives up and shows **FAILED**.
 
 **Wi-Fi.** Wi-Fi is on only while the radio plays. The weather can update while the radio plays. Opening the Wi-Fi file manager stops the radio first (press **PLAY** afterwards to start it again).
 
@@ -390,7 +390,8 @@ Celtic: ThistleRadio = http://ice1.somafm.com/thistle-128-mp3
 ```
 
 - Lines starting with `#` are ignored. Short names fit the screen best.
-- The station must send **MP3**. Many stations list several streams (for example MP3 and AAC); choose the MP3 one. AAC and Ogg stations show "NOT SUPPORTED" for now.
+- The station must send **MP3** or **AAC** (including "AAC+"). Ogg, Opus, FLAC and MP4 stations show "NOT SUPPORTED". So do HLS stations, whose address usually ends in `.m3u8`; many stations also offer an ordinary MP3 or AAC address, so look for that one.
+- Very low-bitrate AAC+ stations (about 48 kbps and below) may play in mono.
 - Both `http://` and `https://` addresses work. A link to a `.m3u` or `.pls` playlist also works: the player opens it and uses the first station address in it.
 - Good places to find addresses: the station's own website (look for "listen links", "stream URLs" or "other players"), or a directory such as [radio-browser.info](https://www.radio-browser.info).
 
@@ -422,5 +423,5 @@ Turn the knob or swipe to see the second page, the credits. **BACK**, or pressin
 | Colours didn't change after SAVE | Restart the player. |
 | The screen is hard to read | Change the colours in **SETTINGS** (see section 8). |
 | Playlist says "NO PLAYABLE TRACKS" | The songs in it were moved or renamed. Delete the playlist and make it again, or fix the paths on a computer. |
-| A radio station shows FAILED | Read the reason under the station name. "NOT SUPPORTED" means the station isn't MP3: look for its MP3 address. "WI-FI IS NOT SET UP" means `wifi_credentials.h` is missing. For other reasons, check the address in `radio_stations.txt` in a web browser on your computer. |
+| A radio station shows FAILED | Read the reason under the station name. "NOT SUPPORTED" means the station isn't MP3 or AAC: look for its MP3 or AAC address. "WI-FI IS NOT SET UP" means `wifi_credentials.h` is missing. For other reasons, check the address in `radio_stations.txt` in a web browser on your computer. |
 | The radio keeps stopping (LOADING or RETRY) | The Wi-Fi signal may be weak where the player is. Move it closer to the router, or choose a lower-bitrate (for example 64k) MP3 stream of the station. |

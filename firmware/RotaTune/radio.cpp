@@ -15,6 +15,7 @@
 #include <freertos/task.h>
 #include <freertos/stream_buffer.h>
 #include <esp_heap_caps.h>
+#include "mbedtls/platform.h"       // v0.25.3: TLS memory in PSRAM
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -38,7 +39,7 @@ static const char DEFAULT_STATIONS[] =
   "# One station per line:   Name = http://address\n"
   "# Lines starting with # are ignored. Edit this file with the Wi-Fi file manager\n"
   "# or on a computer; it is read again each time you open INTERNET RADIO.\n"
-  "# MP3 streams only for now (AAC and Ogg streams are not supported yet).\n"
+  "# MP3 and AAC streams (not Ogg, MP4 or HLS .m3u8).\n"
   "# Short names fit the screen best.\n"
   "\n"
   "Classic Rock: The Eagle = http://listen.181fm.com/181-eagle_128k.mp3\n"
@@ -74,6 +75,8 @@ static volatile bool inSession = false;
 static volatile uint32_t finishedSeq = 0;           // a request the task gave up on
 static volatile uint32_t changes = 1;
 static volatile uint32_t bitrate = 0;
+static volatile RadioCodec codec = RADIO_CODEC_NONE;   // v0.26.0
+static volatile size_t playAt = 64 * 1024;             // v0.26.0: prebuffer for this station (about 4 s)
 static char message[96] = {};
 static char nowPlaying[200] = {};
 
@@ -157,8 +160,11 @@ static RadioInput input;
 Stream &radioInput() { return input; }
 
 // Writer side: open the gate once enough is waiting.
-static void updateGate() {
-  if (gate && buffer && xStreamBufferBytesAvailable(buffer) >= prebufferSize) {
+// v0.26.0: never for a request that has been replaced (the buffer still
+// holds the old station's audio until the next session clears it).
+static void updateGate(uint32_t seq) {
+  if (seq != requestSeq) return;
+  if (gate && buffer && xStreamBufferBytesAvailable(buffer) >= playAt) {
     gate = false;
     setState(RADIO_PLAYING);
   }
@@ -168,6 +174,32 @@ static void updateGate() {
 enum Result : uint8_t { R_STOPPED, R_TEMPORARY, R_PERMANENT };
 
 static Client *client = nullptr;
+
+// v0.25.3: an https connection needs about 40 KB for mbedTLS, which by
+// default must come from internal RAM; with Wi-Fi on there isn't that much
+// ("SSL - Memory allocation failed"). ESP-IDF builds mbedTLS so its
+// allocator can be swapped at run time: put its memory in PSRAM, falling back
+// to internal RAM. This applies to all mbedTLS use from then on, like
+// ESP-IDF's own "External SPIRAM" setting.
+#if defined(MBEDTLS_PLATFORM_MEMORY) && !defined(MBEDTLS_PLATFORM_CALLOC_MACRO)
+static void *tlsCalloc(size_t count, size_t size) {
+  void *p = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void tlsFree(void *p) { heap_caps_free(p); }
+#endif
+
+static void tlsUsePsram() {
+  static bool done = false;
+  if (done) return;
+  done = true;
+#if defined(MBEDTLS_PLATFORM_MEMORY) && !defined(MBEDTLS_PLATFORM_CALLOC_MACRO)
+  mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
+  Serial.println("[RADIO] https: TLS memory now in PSRAM");
+#else
+  Serial.println("[RADIO] https: this build can't move TLS memory to PSRAM");
+#endif
+}
 
 static void closeClient() {
   plainClient.stop();
@@ -197,7 +229,8 @@ static bool readLine(char *out, size_t cap, uint32_t timeoutMs, uint32_t seq) {
 }
 
 // A playlist (.m3u / .pls) instead of a stream: read it and pick the first address.
-static bool addressFromPlaylist(char *url, size_t cap, uint32_t seq) {
+// v0.26.0: returns 1 with an address, 0 if none, -1 for an HLS (.m3u8) playlist.
+static int addressFromPlaylist(char *url, size_t cap, uint32_t seq) {
   size_t used = 0;
   uint32_t start = millis();
   char *text = (char *)chunk;
@@ -212,14 +245,15 @@ static bool addressFromPlaylist(char *url, size_t cap, uint32_t seq) {
     if (got > 0) used += (size_t)got;
   }
   text[used] = 0;
+  if (findNoCase(text, "#EXT-X-")) return -1;        // HLS: a list of short chunks, not one stream
   const char *a = findNoCase(text, "http://");
   const char *b = findNoCase(text, "https://");
   if (!a || (b && b < a)) a = b;
-  if (!a) return false;
+  if (!a) return 0;
   size_t len = 0;
   while (a[len] && a[len] != '\r' && a[len] != '\n' && a[len] != ' ' && a[len] != '\t') ++len;
   copyText(url, cap, a, len);
-  return true;
+  return 1;
 }
 
 // One connection: follows redirects, then streams until it drops or the request changes.
@@ -235,6 +269,7 @@ static Result streamOnce(const char *stationUrl, uint32_t seq, uint32_t &streame
     closeClient();
     bool ok;
     if (u.https) {
+      tlsUsePsram();
       if (!secureClient) secureClient = new WiFiClientSecure();
       if (!secureClient) { setMessage("NOT ENOUGH MEMORY FOR HTTPS"); return R_PERMANENT; }
       secureClient->setInsecure();                   // radio audio: no certificate check
@@ -288,23 +323,34 @@ static Result streamOnce(const char *stationUrl, uint32_t seq, uint32_t &streame
     if (findNoCase(encoding, "chunked")) { setMessage("STREAM FORMAT NOT SUPPORTED (CHUNKED)"); return R_PERMANENT; }
     ContentKind kind = classifyContentType(contentType);
     if (kind == CT_PLAYLIST) {
-      if (!addressFromPlaylist(url, sizeof(url), seq)) { setMessage("NOT A RADIO STREAM"); return R_PERMANENT; }
+      int found = addressFromPlaylist(url, sizeof(url), seq);
+      if (found < 0) { setMessage("HLS (.m3u8) STATION - NOT SUPPORTED"); return R_PERMANENT; }
+      if (found == 0) { setMessage("NOT A RADIO STREAM"); return R_PERMANENT; }
       Serial.printf("[RADIO] Playlist points to %s\n", url);
       continue;
     }
-    if (kind == CT_AAC) { setMessage("AAC STATION - NOT SUPPORTED YET"); return R_PERMANENT; }
+    if (kind == CT_MP4) { setMessage("MP4 STATION - NOT SUPPORTED"); return R_PERMANENT; }
     if (kind == CT_OGG) { setMessage("OGG/FLAC STATION - NOT SUPPORTED"); return R_PERMANENT; }
-    if (kind == CT_OTHER) { setMessage("NOT MP3 (%s)", contentType); return R_PERMANENT; }
+    if (kind == CT_OTHER) { setMessage("NOT MP3 OR AAC (%s)", contentType); return R_PERMANENT; }
+    // v0.26.0: the audio task picks the decoder from this before the gate opens.
+    codec = kind == CT_AAC ? RADIO_CODEC_AAC : RADIO_CODEC_MP3;
+    // About 4 seconds before playing, whatever the bitrate (64 KB if unknown).
+    {
+      size_t want = bitrate ? (size_t)bitrate * 125 * 4 : prebufferSize;   // kbps * 125 = bytes per second
+      size_t lo = 16 * 1024, hi = bufferSize / 2;
+      playAt = want < lo ? lo : want > hi ? hi : want;
+    }
 
     // ------------------------------------------------------- streaming
-    Serial.printf("[RADIO] Streaming %s (%s, metadata every %lu bytes, %lu kbps)\n", url,
-                  contentType[0] ? contentType : "no type", (unsigned long)metaint, (unsigned long)bitrate);
+    Serial.printf("[RADIO] Streaming %s (%s, %s, metadata every %lu bytes, %lu kbps, plays after %u KB)\n", url,
+                  contentType[0] ? contentType : "no type", codec == RADIO_CODEC_AAC ? "AAC" : "MP3",
+                  (unsigned long)metaint, (unsigned long)bitrate, (unsigned)(playAt / 1024));
     demux->begin(metaint);
     if (state != RADIO_PLAYING) setState(RADIO_BUFFERING);
     setMessage(state == RADIO_PLAYING ? "PLAYING" : "BUFFERING");
     uint32_t start = millis(), lastData = start;
     while (!requestChanged(seq)) {
-      updateGate();
+      updateGate(seq);
       if (state == RADIO_PLAYING) setMessage("PLAYING");
       int avail = client->available();
       if (avail <= 0) {
@@ -322,7 +368,7 @@ static Result streamOnce(const char *stationUrl, uint32_t seq, uint32_t &streame
       size_t sent = 0;
       while (sent < audio && !requestChanged(seq)) {   // waits while the buffer is full
         sent += xStreamBufferSend(buffer, chunk + sent, audio - sent, pdMS_TO_TICKS(50));
-        updateGate();
+        updateGate(seq);
       }
     }
     streamedMs = millis() - start;
@@ -342,6 +388,7 @@ static bool runSession(uint32_t seq, const char *url) {
   vTaskDelay(pdMS_TO_TICKS(20));
   xStreamBufferReset(buffer);
   bitrate = 0;
+  playAt = prebufferSize;
   setNowPlaying("");
   setState(RADIO_CONNECTING);
   int failures = 0;
@@ -510,6 +557,7 @@ void radioPlay(size_t index) {
   ++requestSeq;
   nowPlaying[0] = 0;
   message[0] = 0;
+  codec = RADIO_CODEC_NONE;
   portEXIT_CRITICAL(&mux);
   current = (int)index;
   state = RADIO_CONNECTING;
@@ -575,3 +623,4 @@ uint8_t radioBufferPercent() {
 
 uint32_t radioChangeCount() { return changes; }
 uint32_t radioBitrateKbps() { return bitrate; }
+RadioCodec radioCodec() { return codec; }
