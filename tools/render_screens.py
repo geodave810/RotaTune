@@ -227,6 +227,14 @@ def scr_output(path):
     s.finish(path)
 
 
+def scr_radio(path):                             # v0.25.0
+    s = browser_base("INTERNET RADIO")
+    browser_rows(s, ["STOP RADIO", "LIVE  Classic Rock: The Eagle",
+                     "Rock: Rock 181", "Classical: 181.FM Classical",
+                     "Classical: WCPE"], 1, 2)
+    s.finish(path)
+
+
 # ---------------------------------------------------------------- playback
 EQ_LEFT = (360 - (32 * 5 + 31 * 2)) // 2
 EQ_W = 32 * 5 + 31 * 2
@@ -300,9 +308,10 @@ def draw_spectrum(s, style, seed=3):
                 s.rect(x1 + k * 9, yy, 8, 16, c, opa=255 if on else 51)
 
 
-def scr_playing(path, style="MIRROR", bt=False, state="PLAYING", show_name=False):
+def scr_playing(path, style="MIRROR", bt=False, state="PLAYING", show_name=False,
+                title="Lighthouse Song", track="TRACK 3 OF 12", times=("1:42", "4:07"), fill=102 / 247):
     global REST
-    REST = state != "PLAYING"
+    REST = state not in ("PLAYING", "LIVE")
     s = Screen(PB_BG)
     # v0.18.3 volume arc: diameter 352, width 6, 238..302 degrees, value 0-100
     vol = 40 if bt else 45
@@ -324,15 +333,15 @@ def scr_playing(path, style="MIRROR", bt=False, state="PLAYING", show_name=False
     if show_name:
         s.text(style if style != "OFF" else "SPECTRUM OFF", EQ_LEFT, BASE - SPAN, EQ_W, 19, 14, 0xFFFFFF)
     # title (330 x 72 at y=125, font 20, centred)
-    s.text("Lighthouse Song", 15, 125, 330, 72, 20, PB_TITLE)
-    s.text("TRACK 3 OF 12", 42, 198, 150, 24, 18, TRACK_TX, align="left")
+    s.text(title, 15, 125, 330, 72, 20, PB_TITLE)
+    s.text(track, 42, 198, 150, 24, 18, TRACK_TX, align="left")
     s.button(360 - 42 - 100, 194, 100, 34, 0x075A9C, "BROWSE", 0xFFFFFF, 14, 9)
     # v0.18.4: times + progress bar above the buttons
-    s.text("1:42", 45, 234, 58, 22, 18, 0xFFFFFF, align="left")
-    s.text("4:07", 360 - 45 - 58, 234, 58, 22, 18, VOL_TX, align="right")
+    s.text(times[0], 45, 234, 58, 22, 18, 0xFFFFFF, align="left")
+    s.text(times[1], 360 - 45 - 58, 234, 58, 22, 18, VOL_TX, align="right")
     s.rect(45, 259, 270, 14, PROG_BG, 4)
-    s.rect(45, 259, int(270 * 102 / 247), 14, PROG_FILL, 4)
-    for xo, cap, c in [(-84, "|<", PB_BTN), (0, "PAUSE" if state == "PLAYING" else "PLAY", PB_TOGGLE),
+    s.rect(45, 259, int(270 * fill), 14, PROG_FILL, 4)
+    for xo, cap, c in [(-84, "|<", PB_BTN), (0, "PAUSE" if state in ("PLAYING", "LIVE") else "PLAY", PB_TOGGLE),
                        (84, ">|", PB_BTN)]:
         s.button(top_mid(70, xo), 281, 70, 38, c, cap, 0xFFFFFF, 16, 12)
     s.text(state, 0, 330, 360, 20, 16, PB_STATE, spacing=2)
@@ -415,5 +424,8 @@ if __name__ == "__main__":
     scr_playlist(j("13_playlist.png"))
     scr_output(j("14_output.png"))
     scr_settings(j("15_settings.png"))
+    scr_radio(j("29_internet_radio.png"))
+    scr_playing(j("30_radio_playing.png"), title="Harbor Lights - Open Road", track="STATION 1 OF 8",
+                times=("12:05", "LIVE"), fill=0.62, state="LIVE")
     make_overview(out)
     print("done")

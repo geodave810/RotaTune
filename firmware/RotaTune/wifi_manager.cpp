@@ -586,17 +586,37 @@ bool wifiManagerFolderChanged(const char *libraryFolder) {
 }
 
 // ------------------------------------------------- v0.23.0: station only
+// v0.25.0: shared by the weather and the internet radio. Each user calls
+// wifiStationBegin() once and wifiStationEnd() once; Wi-Fi goes off when the
+// last one ends. Both may run at the same time (they are separate tasks).
+static volatile int stationUsers = 0;
+
+static SemaphoreHandle_t stationLock() {        // held while Wi-Fi is switched on or off
+  static SemaphoreHandle_t lock = xSemaphoreCreateMutex();   // made once, on first use
+  return lock;
+}
+
 bool wifiStationBegin() {
   if (!wifiManagerConfigured()) return false;
-  WiFi.mode(WIFI_STA);
-  WiFi.setHostname(WIFI_HOSTNAME);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  xSemaphoreTake(stationLock(), portMAX_DELAY);
+  if (stationUsers++ == 0) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setHostname(WIFI_HOSTNAME);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
+  xSemaphoreGive(stationLock());
   return true;
 }
 
 bool wifiStationConnected() { return WiFi.status() == WL_CONNECTED; }
 
 void wifiStationEnd() {
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
+  xSemaphoreTake(stationLock(), portMAX_DELAY);
+  if (stationUsers > 0 && --stationUsers == 0) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  xSemaphoreGive(stationLock());
 }
+
+int wifiStationUsers() { return stationUsers; }

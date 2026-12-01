@@ -27,7 +27,10 @@ bool wifiManagerLibraryChanged();      // music added/removed/renamed since star
 bool wifiManagerFolderChanged(const char *libraryFolder);   // v0.20.3: this library changed
 
 // v0.23.0: join the network only (no web server), for the weather screen.
-// The file manager and these must not be used at the same time.
+// v0.25.0: also used by the internet radio; counted, so Wi-Fi goes off only
+// when the last user calls wifiStationEnd(). The file manager and these must
+// not be used at the same time.
 bool wifiStationBegin();               // false if no network is set up
 bool wifiStationConnected();
-void wifiStationEnd();                 // Wi-Fi off
+void wifiStationEnd();                 // Wi-Fi off once nobody is using it
+int wifiStationUsers();

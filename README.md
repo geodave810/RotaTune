@@ -21,11 +21,11 @@ RotaTune is an independent project and is not made or endorsed by Waveshare.
 - **Rotary encoder:** sets the volume while playing, and turns pages in the browser.
 - **Bluetooth output:** find speakers, keep two saved speakers, and switch between wired and Bluetooth from the Output page. The knob sets the speaker's own volume (AVRCP). Playback continues if the speaker goes out of range.
 - **Wi-Fi file manager:** add, download, rename and delete music from a web browser on your computer, with no need to take out the SD card. Wi-Fi is only on while you use it.
+- **Weather:** current conditions, the next 12 hours and the next 7 days from Open-Meteo (free, no account). Set your town and °F or °C in `Music_Library/weather.txt`, or leave it blank to use your internet location.
+- **Internet radio:** play MP3 internet radio stations over Wi-Fi, through the jack or a Bluetooth speaker. Your stations are listed in `Music_Library/radio_stations.txt`, and a 16-second buffer rides out short Wi-Fi gaps.
 - **Screen off:** the screen turns off after a chosen time without use (default 10 minutes) while the music plays on; a touch or knob turn wakes it.
-- **Weather:** now, the next 12 hours and the next 7 days, from Open-Meteo. Wi-Fi is on only while the forecast is fetched. Set your town in `Music_Library/weather.txt`, or leave it empty to use your approximate location.
-- **HOME button:** one tap back to Select Music from anywhere in the library.
-- **About screen:** version, memory card size and free space, memory and credits. The version also shows briefly at start-up.
 - **Appearance settings:** change the colours and font sizes on the device. They are saved to the SD card.
+- **About screen:** shows the firmware version, build date, library versions and the Bluetooth chip's status. The version also appears briefly at start-up.
 
 | | | |
 |---|---|---|
@@ -47,7 +47,6 @@ Both chips are on the board, and the link between them is the board's own wiring
 firmware/RotaTune/                      ESP32-S3 sketch (player, display, SD card)
 firmware/RotaTune_Bluetooth/            ESP32 sketch (Bluetooth A2DP source; also unmutes the DAC)
 firmware/lv_conf.h                      LVGL configuration used during development
-hardware/STL/                           3D-printable case (STL and 3MF)
 docs/images/                            screen images
 tools/render_screens.py                 script that draws the screen images
 ```
@@ -99,25 +98,26 @@ Copy `firmware/lv_conf.h` into your Arduino `libraries` folder, next to the `lvg
 ### ESP32-S3 (player)
 
 1. Open `firmware/RotaTune/RotaTune.ino`.
-2. For the Wi-Fi file manager and the weather: in the same folder, copy `wifi_credentials_example.h` to `wifi_credentials.h` and put your Wi-Fi name and password in it. This file is never uploaded to GitHub. Without it the player still builds, and those screens say Wi-Fi isn't set up.
+2. For the Wi-Fi file manager, weather and internet radio: in the same folder, copy `wifi_credentials_example.h` to `wifi_credentials.h` and put your Wi-Fi name and password in it. This file is never uploaded to GitHub. Without it the player still builds, and the file manager, weather and radio say Wi-Fi isn't set up.
 3. Board settings:
    - Board: **ESP32S3 Dev Module**
    - Flash size: **16MB**
    - PSRAM: **OPI PSRAM**
    - Partition scheme: **16M Flash (3MB APP/9.9MB FATFS)**
-4. Upload. The firmware is about 1.7 MB.
+4. Upload. The firmware is about 1 MB.
 
 ### ESP32 (Bluetooth)
 
 1. Open `firmware/RotaTune_Bluetooth/RotaTune_Bluetooth.ino`.
 2. Board: **ESP32 Dev Module**. Partition scheme: **Huge APP (3MB No OTA/1MB SPIFFS)**.
-3. Upload to the board's ESP32 chip. Which chip the USB-C port connects to depends on which way round the cable is plugged in: flip the plug over to switch between the ESP32-S3 and the classic ESP32.
+3. Upload to the board's ESP32 chip.
+   <!-- TODO: describe how to select the ESP32 chip for uploading on this board. -->
 
 **Install the ESP32 sketch even if you only use wired output.** The DAC's mute pin (PCM5100A XSMT) is connected to the ESP32's GPIO32. The sketch sets it HIGH (unmuted) first thing at start-up; without that, the 3.5 mm jack may stay silent. (The S3 sketch also drives its own DAC enable pin, GPIO0, HIGH.)
 
 ## SD card
 
-Use the largest microSD card you have room for, and copy all the music you want onto it with a card reader before the first boot. You can add music later with the Wi-Fi file manager, but copying a large library is much faster with a card reader.
+Use the largest microSD card you have room for. Copy your music onto it with a card reader before the first boot; after that you can add, rename and delete music over Wi-Fi with the file manager, or take the card out and use a PC.
 
 - **Format:** FAT32 (the format this player was developed and tested with). Cards of 64 GB and larger usually come formatted exFAT. Windows' own format tool won't format cards that large as FAT32, so use a third-party tool such as Rufus or "FAT32 Format" (guiformat).
 - **Files:** MP3 only.
@@ -132,7 +132,8 @@ Use the largest microSD card you have room for, and copy all the music you want 
     Jazz/
     Playlists/            ← created by the player; .m3u files
     .player_index/        ← created by the player; one index file per library
-    weather.txt           ← created by the player; your town and units for the weather
+    radio_stations.txt    ← created by the player; your internet radio stations
+    weather.txt           ← created by the player; your town and units
 player_colors.txt         ← optional; written by SETTINGS → SAVE
 ```
 
@@ -143,7 +144,8 @@ At first boot the player scans each library and writes its index, which takes a 
 The full **[User Guide](docs/USER_GUIDE.md)** ([PDF](docs/RotaTune_User_Guide.pdf)) explains every screen. In brief:
 
 
-- **Select Music page:** choose a library, PLAYLISTS, OUTPUT, SCREEN OFF, WEATHER, WI-FI FILE MANAGER or ABOUT (the list continues on the next pages). SHUF, SETTINGS and RPT are along the top; HOME (on every other page) jumps back here.
+- **Select Music page:** choose a library, PLAYLISTS, INTERNET RADIO, OUTPUT, SCREEN, WEATHER, WI-FI FILE MANAGER or ABOUT (turn the knob or tap NEXT to see them all). SHUF, SETTINGS and RPT are along the top.
+- **HOME** (next to BACK) goes straight back to the Select Music page from anywhere in the browser.
 - **Turning the knob:** in the browser it turns pages; while playing it sets the volume.
 - **Playing screen:**
   - Tap the spectrum to change its style.
@@ -155,6 +157,7 @@ The full **[User Guide](docs/USER_GUIDE.md)** ([PDF](docs/RotaTune_User_Guide.pd
   - FIND SPEAKERS searches for speakers; tap a found one to connect and save it.
   - SPEAKER rows switch between the saved speakers; FORGET removes one.
 - **Playlists:** NEW PLAYLIST opens a keyboard for the name. ADD TRACKS lets you browse normally, and each track or album you tap is added. Tap DONE ADDING to finish.
+- **Internet radio:** tap a station to play it. |< and >| change station; PAUSE stops the stream. STOP RADIO, or choosing a song, turns the radio off.
 
 ## Licence
 
@@ -165,10 +168,8 @@ Some files come from other sources and keep their own licences:
 - `lcd_bsp.c/.h`, `lcd_bl_pwm_bsp.c/.h`, `cst816.cpp/.h`, `sd_card_bsp.cpp/.h`, `lcd_config.h`: based on Waveshare's demo code for this board, with changes.
 - LVGL (MIT), ESP32-A2DP (Apache-2.0), AudioTools (GPL-3.0), LibHelix and JPEGDEC (Apache-2.0) are used as libraries and are not included here.
 
-Weather data from Open-Meteo (https://open-meteo.com), CC BY 4.0. The approximate location (used only when no town is set) comes from ip-api.com.
-
 ## Status
 
-Version 0.24.3. Version 0.18.1 was the first public release.
-- **Tested on hardware:** wired playback, browsing, playlists, shuffle and repeat, spectrum styles, album art, screen off, Bluetooth output (two speakers and earbuds), the Wi-Fi file manager and the weather screen.
-- **Planned:** internet radio.
+Current version: 0.25.2 (see `CHANGELOG.md`). Version 0.18.0 was the first public release.
+- **Tested on hardware:** wired playback, browsing, playlists, shuffle and repeat, spectrum styles, album art, Bluetooth output (two speakers and earbuds), the Wi-Fi file manager, the weather and internet radio (wired and Bluetooth).
+- **Planned:** AAC internet radio stations.

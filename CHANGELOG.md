@@ -1,5 +1,19 @@
 # RotaTune changelog
 
+## 0.25.2
+- Fixed: the weather said "Not enough memory" when opened while the radio was playing. The radio now keeps its working memory in PSRAM, leaving room for the weather.
+
+## 0.25.1
+- Fixed: the internet radio skipped from station to station without playing. While the buffer was filling, the audio library kept asking for the next station; now only **|<** and **>|** change station.
+
+## 0.25.0
+- **Internet radio.** A new INTERNET RADIO row on the Select Music page lists your stations; tap one to play it over Wi-Fi, through the headphone jack or a Bluetooth speaker.
+  - Stations are in `Music_Library/radio_stations.txt` (one `Name = http://address` per line), created the first time with a starter list of classic rock, classical, Celtic and new age stations.
+  - About 16 seconds of the station are kept in memory, so short Wi-Fi gaps aren't heard. If the connection drops, the player reconnects by itself.
+  - The playing screen shows the song title the station sends, the station number, how long you have been listening and **LIVE**. The progress bar shows how full the buffer is. **|<** and **>|** change station; **PAUSE** stops the station and turns Wi-Fi off.
+  - MP3 stations only for now. `https://` addresses and `.m3u`/`.pls` links work.
+  - The weather can update while the radio plays. Opening the Wi-Fi file manager stops the radio first.
+
 ## 0.24.3
 - The list rows on the browse pages are centred (they sat slightly to the right), and the bottom two are narrower so their corners are no longer cut off by the round screen.
 

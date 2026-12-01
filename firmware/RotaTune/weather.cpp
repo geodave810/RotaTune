@@ -452,6 +452,9 @@ static void startFetch() {
   setMessage("Starting...");
   if (xTaskCreatePinnedToCore(weatherTask, "weather", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
     setMessage("Not enough memory");
+    Serial.printf("[WEATHER] Could not start: internal RAM free %u, largest block %u\n",   // v0.25.2
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     taskState = TASK_FAILED;
   }
 }

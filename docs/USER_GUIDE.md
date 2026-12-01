@@ -17,8 +17,9 @@ This guide explains how to use the player day to day. To install the firmware, s
 8. [Changing colours and text size](#8-changing-colours-and-text-size)
 9. [Adding or changing music](#9-adding-or-changing-music)
 10. [Weather](#10-weather)
-11. [About](#11-about)
-12. [Troubleshooting](#12-troubleshooting)
+11. [Internet radio](#11-internet-radio)
+12. [About](#12-about)
+13. [Troubleshooting](#13-troubleshooting)
 
 ---
 
@@ -56,11 +57,12 @@ The first time it sees a library, the player reads every song in it and saves an
 The **Select Music** page lists:
 - The libraries, shown as `LIBRARY  name`.
 - **PLAYLISTS**.
+- **INTERNET RADIO** (see [Internet radio](#11-internet-radio)).
 - The current output, **OUTPUT  WIRED** or **OUTPUT  BLUETOOTH**.
 - **SCREEN OFF**, the screen-off time (see below).
 - **WEATHER** (see [Weather](#10-weather)).
 - **WI-FI FILE MANAGER** (see [section 9](#9-adding-or-changing-music)).
-- **ABOUT** (see [About](#11-about)).
+- **ABOUT** (see [About](#12-about)).
 
 The list is longer than one page, so the last rows are on the next pages.
 
@@ -320,7 +322,7 @@ Rescanning reads every library again, which takes a while for large collections.
 
 ## 10. Weather
 
-Tap **WEATHER** on the Select Music page. The player joins your Wi-Fi just long enough to fetch the forecast, then turns Wi-Fi off again. Music keeps playing. The weather comes from [Open-Meteo](https://open-meteo.com), which is free and needs no account. You need the same `wifi_credentials.h` as the Wi-Fi file manager (see [Adding or changing music](#9-adding-or-changing-music)).
+Tap **WEATHER** on the Select Music page. The player joins your Wi-Fi just long enough to fetch the forecast, then turns Wi-Fi off again (if the internet radio is playing, it uses the radio's connection and leaves Wi-Fi on). Music keeps playing. The weather comes from [Open-Meteo](https://open-meteo.com), which is free and needs no account. You need the same `wifi_credentials.h` as the Wi-Fi file manager (see [Adding or changing music](#9-adding-or-changing-music)).
 
 Turn the knob, or swipe left or right, to move between three pages:
 
@@ -353,7 +355,48 @@ units = F
 
 To change it, download `weather.txt` with the Wi-Fi file manager, edit it on your computer, and upload it again. The player looks up the town once and remembers it until you change the file.
 
-## 11. About
+## 11. Internet radio
+
+Tap **INTERNET RADIO** on the Select Music page to see the list of stations, then tap one to play it. The player joins your Wi-Fi, connects to the station and switches to the playing screen. You need the same `wifi_credentials.h` as the Wi-Fi file manager (see [Adding or changing music](#9-adding-or-changing-music)). The radio plays through the headphone jack or your Bluetooth speaker, whichever output is selected.
+
+![Internet radio stations](images/29_internet_radio.png)
+![Radio on the playing screen](images/30_radio_playing.png)
+
+The playing screen works a little differently for radio:
+
+| What | For radio |
+|---|---|
+| Title | The song the station says is playing. Some stations don't send it; then the station's name is shown. |
+| `STATION 1 OF 8` | Which station in your list is playing. |
+| Times | How long you have been listening, and **LIVE**. |
+| Progress bar | How full the radio buffer is (see below). You can't seek in a live station. |
+| **\|<** and **>\|** | The previous or next station in your list. |
+| **PAUSE** | Stops the station and turns Wi-Fi off. **PLAY** connects again, so it takes a few seconds and carries on from what is playing now. |
+| Status at the bottom | **LOADING** while connecting and filling the buffer, **LIVE** while playing, **RETRY** if the connection dropped and the player is trying again, **FAILED** if it gave up. When it fails, the reason is shown under the station's name. |
+
+On the station list, the station that is on shows **LIVE**, **LOADING**, **PAUSED**, **RETRY** or **FAILED** in front of its name. **STOP RADIO** at the top turns the radio off. Choosing any song or playlist also stops the radio.
+
+**The buffer.** The player saves up about 16 seconds of the station in its memory and starts playing when about 4 seconds are waiting. If Wi-Fi or the station has a short gap, the music carries on from the buffer and you don't hear it. If the connection drops, the player keeps playing what it has and connects again, waiting a little longer each time; after 8 failures in a row it gives up and shows **FAILED**.
+
+**Wi-Fi.** Wi-Fi is on only while the radio plays. The weather can update while the radio plays. Opening the Wi-Fi file manager stops the radio first (press **PLAY** afterwards to start it again).
+
+### Choosing your stations
+
+The first time you open INTERNET RADIO, the player creates `Music_Library/radio_stations.txt` on the memory card with a starter list: classic rock, classical, Celtic and new age stations. Each line is a name and the station's address:
+
+```
+Classic Rock: The Eagle = http://listen.181fm.com/181-eagle_128k.mp3
+Celtic: ThistleRadio = http://ice1.somafm.com/thistle-128-mp3
+```
+
+- Lines starting with `#` are ignored. Short names fit the screen best.
+- The station must send **MP3**. Many stations list several streams (for example MP3 and AAC); choose the MP3 one. AAC and Ogg stations show "NOT SUPPORTED" for now.
+- Both `http://` and `https://` addresses work. A link to a `.m3u` or `.pls` playlist also works: the player opens it and uses the first station address in it.
+- Good places to find addresses: the station's own website (look for "listen links", "stream URLs" or "other players"), or a directory such as [radio-browser.info](https://www.radio-browser.info).
+
+To change the list, download `radio_stations.txt` with the Wi-Fi file manager, edit it on your computer, and upload it again. The list is read again every time you open INTERNET RADIO.
+
+## 12. About
 
 Tap **ABOUT**, the last row on the Select Music page, to see:
 
@@ -366,7 +409,7 @@ Turn the knob or swipe to see the second page, the credits. **BACK**, or pressin
 
 ![About](images/28_about.png)
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Problem | What to try |
 |---|---|
@@ -379,3 +422,5 @@ Turn the knob or swipe to see the second page, the credits. **BACK**, or pressin
 | Colours didn't change after SAVE | Restart the player. |
 | The screen is hard to read | Change the colours in **SETTINGS** (see section 8). |
 | Playlist says "NO PLAYABLE TRACKS" | The songs in it were moved or renamed. Delete the playlist and make it again, or fix the paths on a computer. |
+| A radio station shows FAILED | Read the reason under the station name. "NOT SUPPORTED" means the station isn't MP3: look for its MP3 address. "WI-FI IS NOT SET UP" means `wifi_credentials.h` is missing. For other reasons, check the address in `radio_stations.txt` in a web browser on your computer. |
+| The radio keeps stopping (LOADING or RETRY) | The Wi-Fi signal may be weak where the player is. Move it closer to the router, or choose a lower-bitrate (for example 64k) MP3 stream of the station. |

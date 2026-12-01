@@ -1,6 +1,43 @@
 /*
-  RotaTune v0.24.3 - list rows centred and inside the round screen
+  RotaTune v0.25.2 - weather while the radio plays
   An MP3 music player for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8
+
+  v0.25.2 changes:
+  - The weather can start while the radio plays (it said "Not enough
+    memory"). The radio task's 10 KB stack is now in PSRAM, leaving internal
+    RAM for the weather task. Because a task with a PSRAM stack must not
+    touch the flash, Wi-Fi is now switched on in radioPlay() and off in
+    radioService() (called from loop()), both on the loop task.
+  - weather.cpp prints the free internal RAM if it still can't start.
+
+  v0.25.1 changes:
+  - The radio no longer skips from station to station without playing.
+    AudioPlayer::begin() turns the library's own auto-next back on, and while
+    the radio buffer fills the library asks for the next stream every half
+    second. Only |< and >| change station now; the library's requests keep
+    the same station.
+
+  v0.25.0 changes (from v0.24.3):
+  - INTERNET RADIO row on the Select Music page (radio.cpp/.h, radio_parse.h):
+    MP3 internet radio stations over your Wi-Fi (the network in
+    wifi_credentials.h). Stations are listed in
+    Music_Library/radio_stations.txt ("Name = http://address", one per line),
+    made with a starter list (classic rock, classical, Celtic, new age) the
+    first time. http:// and https:// stations; .m3u/.pls links are followed.
+  - The stream goes into a 256 KB buffer in PSRAM (about 16 s at 128 kbps);
+    playback starts when 64 KB (about 4 s) is waiting, so short Wi-Fi gaps
+    are not heard. Works with wired and Bluetooth output.
+  - The play screen shows the song title the station sends (or the station
+    name), STATION n OF m, listening time, LIVE, and the progress bar shows
+    how full the buffer is. |< and >| change station; PAUSE stops the stream
+    and lets go of Wi-Fi; PLAY reconnects. Choosing a song stops the radio.
+  - Wi-Fi is shared: the weather can update while the radio plays. Opening
+    the Wi-Fi file manager stops the radio first.
+  - wifi_manager: wifiStationBegin/End count their users, so Wi-Fi goes off
+    only when the last one (weather or radio) is finished.
+  - MP3 stations only for now; AAC and Ogg stations show a message.
+
+  Earlier (v0.24.3): list rows centred and inside the round screen
 
   v0.24.3 changes (from v0.24.2):
   - The five list rows on the browse pages are centred (they sat 4 px to the
@@ -375,6 +412,7 @@
 #include "arcade.h"   // v0.21.0
 #include "weather.h"  // v0.23.0
 #include "about.h"    // v0.24.0
+#include "radio.h"    // v0.25.0
 // v0.24.0: the games are only in the private build. With arcade_games.h (and
 // its files) in the sketch folder, the GAMES row appears; without, it doesn't.
 #if __has_include("arcade_games.h")
@@ -465,7 +503,13 @@ static constexpr int BOARD_ENCODER_A = 8;
 static constexpr int BOARD_ENCODER_B = 7;
 static constexpr int VOLUME_STEP = 2;
 
-static constexpr char PLAYER_VERSION[] = "0.24.3";
+static constexpr char PLAYER_VERSION[] = "0.25.2";
+
+// v0.25.0: internet radio. The buffer holds MP3 data (256 KB is about 16 s at
+// 128 kbps); playback starts, and restarts after running dry, at PREBUFFER.
+static constexpr char RADIO_STATIONS_FILE[] = "/sdcard/Music_Library/radio_stations.txt";
+static constexpr size_t RADIO_BUFFER_BYTES = 256 * 1024;
+static constexpr size_t RADIO_PREBUFFER_BYTES = 64 * 1024;
 
 // ---------------------- User interface color settings ------------------
 // Written by Waveshare_Color_Customizer_v0.1.2 to this SD-card file.
@@ -926,6 +970,13 @@ static size_t currentTrack = 0;
 static volatile bool trackChanged = false;
 static volatile bool playerStarted = false;
 static volatile bool pausedByUser = false;
+static volatile bool radioMode = false;   // v0.25.0: the player is reading the radio stream
+static int radioIndex = 0;                // v0.25.0: station playing (or paused)
+// v0.25.1: true only while |< or >| is being handled. AudioPlayer::begin()
+// turns the library's auto-next back on (it copies isAutoNext() from the
+// source), so while the radio buffer is filling the library calls next()
+// every half second. Those calls must not change the station.
+static bool radioUserStep = false;
 static size_t scanFoundCount = 0;
 
 // ------------------------- Persistent music library ---------------------
@@ -996,7 +1047,8 @@ enum BrowserView : uint8_t { BROWSER_ROOT, BROWSER_COLLECTION_MENU, BROWSER_FOLD
                               BROWSER_LETTERS, BROWSER_ARTISTS, BROWSER_ALBUMS, BROWSER_TRACKS,
                               BROWSER_OUTPUT /* v0.16.9 */,
                               BROWSER_PLAYLISTS, BROWSER_PLAYLIST /* v0.17.2 */,
-                              BROWSER_ALBUM_INDEX, BROWSER_SONG_INDEX /* v0.18.2 */ };
+                              BROWSER_ALBUM_INDEX, BROWSER_SONG_INDEX /* v0.18.2 */,
+                              BROWSER_RADIO /* v0.25.0 */ };
 static BrowserView browserView = BROWSER_ROOT;
 static size_t selectedLibraryIndex = 0;
 static char selectedArtist[96] = {};
@@ -1015,6 +1067,10 @@ static inline bool browserViewIsPaged(BrowserView v) {   // only the visible pag
 // v0.17.2: playlist state (used by the library list, so declared here).
 static constexpr char PLAYLIST_DIR[] = "/sdcard/Music_Library/Playlists";
 static void startSelectedPlayback();
+static void startRadio(size_t index);          // v0.25.0
+static void stopRadio();                       // v0.25.0
+static void pauseRadioLocked();                // v0.25.0
+static bool resumeRadioLocked();               // v0.25.0
 static void showBrowser();
 static void refreshBrowserScreen();
 static char openPlaylistPath[PATH_LENGTH] = {};   // playlist shown in BROWSER_PLAYLIST
@@ -1027,7 +1083,7 @@ static lv_obj_t *playlistNameTextArea = nullptr;
 static lv_obj_t *playlistNameKeyboard = nullptr;
 
 enum PlaylistRowKind : uint16_t { PR_NEW = 1, PR_OPEN, PR_PLAY, PR_ADD, PR_DELETE, PR_TRACK };
-enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS, RR_SCREEN /* v0.19.1 */, RR_WIFI /* v0.20.0 */, RR_GAMES /* v0.21.0 */, RR_WEATHER /* v0.23.0 */, RR_ABOUT /* v0.24.0 */ };
+enum RootRowKind : uint16_t { RR_OUTPUT = 1, RR_PLAYLISTS, RR_SCREEN /* v0.19.1 */, RR_WIFI /* v0.20.0 */, RR_GAMES /* v0.21.0 */, RR_WEATHER /* v0.23.0 */, RR_ABOUT /* v0.24.0 */, RR_RADIO /* v0.25.0 */ };
 // v0.21.0: arcade screen (created when opened, deleted when closed).
 static lv_obj_t *gameScreen = nullptr, *gameImage = nullptr;
 static volatile bool gamesOpenRequested = false;
@@ -2206,6 +2262,7 @@ static uint64_t progressTouchToMs(lv_event_t *event) {
 }
 
 static void progressBarEvent(lv_event_t *event) {
+  if (radioMode) return;                             // v0.25.0: live radio can't seek
   lv_event_code_t code = lv_event_get_code(event);
   if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
     seekPreviewMs = progressTouchToMs(event);
@@ -2832,6 +2889,9 @@ static void populateFolderEntries() {
     browserEntries[browserEntryCount - 1].isAction = true;
     browserEntries[browserEntryCount - 1].trackNumber = RR_PLAYLISTS;
     if (!playlistAddMode) {
+      addBrowserEntry("INTERNET RADIO", "", false);       // v0.25.0
+      browserEntries[browserEntryCount - 1].isAction = true;
+      browserEntries[browserEntryCount - 1].trackNumber = RR_RADIO;
       addBrowserEntry(outputMode == OUTPUT_BLUETOOTH ? "BLUETOOTH" : "WIRED", "", false);
       browserEntries[browserEntryCount - 1].isAction = true;
       browserEntries[browserEntryCount - 1].trackNumber = RR_OUTPUT;
@@ -3384,6 +3444,61 @@ static void serviceOutputPage() {
   }
 }
 
+// ----------------------- v0.25.0: Internet radio page --------------------
+// Rows: STOP RADIO (while the radio is on), then one row per station.
+// trackNumber holds the row kind, discNumber the station number.
+enum RadioRowKind : uint16_t { RADIO_ROW_STOP = 1, RADIO_ROW_STATION, RADIO_ROW_NONE };
+
+static void populateRadioEntries() {
+  browserEntryCount = 0;
+  if (radioMode) addOutputRow("STOP RADIO", RADIO_ROW_STOP, 0);
+  size_t count = radioStationCount();
+  if (!count) addOutputRow("NO STATIONS (radio_stations.txt)", RADIO_ROW_NONE, 0);
+  char label[96];
+  for (size_t i = 0; i < count; ++i) {
+    const RadioStation *s = radioStation(i);
+    if (!s) break;
+    const char *mark = "";                       // in front, so a long name can't push it off the row
+    if (radioMode && (int)i == radioIndex) {
+      if (pausedByUser) mark = "PAUSED  ";
+      else switch (radioState()) {
+        case RADIO_PLAYING: mark = "LIVE  "; break;
+        case RADIO_FAILED: mark = "FAILED  "; break;
+        case RADIO_RETRYING: mark = "RETRY  "; break;
+        default: mark = "LOADING  "; break;
+      }
+    }
+    snprintf(label, sizeof(label), "%s%.64s", mark, s->name);
+    addOutputRow(label, RADIO_ROW_STATION, (uint16_t)i);
+  }
+}
+
+static void handleRadioRow(const BrowserEntry &chosen) {
+  switch (chosen.trackNumber) {
+    case RADIO_ROW_STOP: stopRadio(); refreshBrowserScreen(); break;
+    case RADIO_ROW_STATION:                          // opens the play screen
+      if (radioMode && chosen.discNumber == radioIndex && !pausedByUser && radioState() != RADIO_FAILED)
+        showPlayback();                              // already on: just show it
+      else
+        startRadio(chosen.discNumber);
+      break;
+    default: break;
+  }
+}
+
+// loop(): keep the station marks current (loading -> playing ...).
+static void serviceRadioPage() {
+  static uint32_t lastSig = 0;
+  if (!browserVisible || browserView != BROWSER_RADIO) { lastSig = 0; return; }
+  uint32_t sig = (radioMode ? 1u : 0u) + (uint32_t)radioIndex * 7u + (uint32_t)radioState() * 131u +
+                 (pausedByUser ? 1009u : 0u) + 3u;
+  if (sig != lastSig) {
+    bool first = lastSig == 0;
+    lastSig = sig;
+    if (!first) refreshBrowserScreen();
+  }
+}
+
 static void populateBrowserEntries() {
   browserEntryCount = 0;
   browserTotalEntries = 0;
@@ -3411,6 +3526,9 @@ static void populateBrowserEntries() {
       break;
     case BROWSER_OUTPUT:
       populateOutputEntries();
+      break;
+    case BROWSER_RADIO:                                // v0.25.0
+      populateRadioEntries();
       break;
     case BROWSER_PLAYLISTS:
       populatePlaylistsEntries();
@@ -3461,6 +3579,7 @@ static void refreshBrowserScreen() {
     case BROWSER_ALBUMS: heading = selectedArtist; break;
     case BROWSER_TRACKS: heading = selectedAlbum; break;
     case BROWSER_OUTPUT: heading = "OUTPUT"; break;
+    case BROWSER_RADIO: heading = "INTERNET RADIO"; break;   // v0.25.0
   }
   if (browserHeading) lv_label_set_text(browserHeading, heading);
   if (browserStatusLabel) lv_obj_add_flag(browserStatusLabel, LV_OBJ_FLAG_HIDDEN);
@@ -3903,6 +4022,11 @@ static void startSelectedPlaybackLocked() {
   if (!trackCount) return;
   PlayerLock lock;
   btFlushQueuedAudio();
+  if (radioMode) {                                 // v0.25.0: a song replaces the radio
+    radioStop();
+    radioMode = false;
+    Serial.println("[RADIO] Stopped for a song");
+  }
   if (shuffleOn && queueStartRandom && trackCount > 1) currentTrack = esp_random() % trackCount;   // v0.17.5
   queueStartRandom = false;
   rebuildPlayOrder();
@@ -3988,6 +4112,7 @@ static void handleBrowserSelection() {
       else browserView = BROWSER_ALBUMS;
     }
     else if (browserView == BROWSER_OUTPUT) browserView = BROWSER_ROOT;
+    else if (browserView == BROWSER_RADIO) browserView = BROWSER_ROOT;   // v0.25.0
     else if (browserView == BROWSER_FOLDERS) {
       char libraryRoot[PATH_LENGTH];
       snprintf(libraryRoot, sizeof(libraryRoot), "%s/%s", MUSIC_ROOT, MUSIC_LIBRARIES[selectedLibraryIndex].folder);
@@ -4036,6 +4161,14 @@ static void handleBrowserSelection() {
       if (playlistAddMode) { endPlaylistAddMode(); return; }
       browserView = BROWSER_PLAYLISTS;
       browserPage = 0;
+      showBrowser();
+      return;
+    }
+    if (chosen.isAction && chosen.trackNumber == RR_RADIO) {    // v0.25.0
+      radioLoadStations();                                      // read again: it may have been edited
+      browserView = BROWSER_RADIO;
+      browserPage = 0;
+      if (radioMode) browserPage = (size_t)(radioIndex + 1) / BROWSER_PAGE_SIZE;   // the page with this station
       showBrowser();
       return;
     }
@@ -4097,6 +4230,10 @@ static void handleBrowserSelection() {
   if (browserView == BROWSER_OUTPUT) {               // v0.16.9
     handleOutputRow(chosen);
     refreshBrowserScreen();
+    return;
+  }
+  if (browserView == BROWSER_RADIO) {                // v0.25.0
+    handleRadioRow(chosen);
     return;
   }
   if (browserView == BROWSER_PLAYLISTS || browserView == BROWSER_PLAYLIST) {   // v0.17.2
@@ -4175,12 +4312,14 @@ static void setMusicPausedForGames(bool pause) {
   if (pause && !musicPausedForGames && playerStarted && player.isActive()) {
     PlayerLock lock;
     player.setActive(false);
+    if (radioMode) radioStop();                    // v0.25.0: don't keep the stream open
     pausedByUser = true;
     trackChanged = true;
     musicPausedForGames = true;
     Serial.println("[GAMES] Music paused");
   } else if (!pause && musicPausedForGames) {
     PlayerLock lock;
+    if (radioMode) { Stream *s = selectTrack(radioIndex); if (s) player.setStream(s); }   // v0.25.0: reconnect
     player.setActive(true);
     pausedByUser = false;
     trackChanged = true;
@@ -4376,9 +4515,14 @@ static void closeWifiManager() {
 }
 
 static void serviceWifiManager() {
-  if (wifiOpenRequested && weatherBusy()) {         // v0.23.0: wait for the weather fetch to finish with Wi-Fi
+  if (wifiOpenRequested && radioMode && !pausedByUser) {   // v0.25.0: the radio lets go of Wi-Fi first
+    PlayerLock lock;
+    pauseRadioLocked();
+    Serial.println("[WIFI] Radio stopped for the file manager");
+  }
+  if (wifiOpenRequested && (weatherBusy() || radioBusy())) {   // v0.23.0: wait for the weather fetch (v0.25.0: or the radio) to finish with Wi-Fi
     static uint32_t lastNote = 0;
-    if (millis() - lastNote > 2000) { lastNote = millis(); Serial.println("[WIFI] Waiting for the weather update to finish"); }
+    if (millis() - lastNote > 2000) { lastNote = millis(); Serial.println(weatherBusy() ? "[WIFI] Waiting for the weather update to finish" : "[WIFI] Waiting for the radio to let go of Wi-Fi"); }
   } else if (wifiOpenRequested) { wifiOpenRequested = false; openWifiManager(); }
   if (!wifiScreen) return;
   if (wifiStopRequested) { wifiStopRequested = false; closeWifiManager(); return; }
@@ -4757,6 +4901,36 @@ static void makeDisplayTitle(const char *source, char *destination, size_t capac
 static void updateMusicScreen() {
   if (!trackTitleLabel || !trackNumberLabel || !playStateLabel) return;
   if (!lcd_lvgl_lock(100)) return;
+
+  if (radioMode) {                                   // v0.25.0: internet radio
+    const RadioStation *station = radioStation((size_t)radioIndex);
+    const char *stationName = station ? station->name : "INTERNET RADIO";
+    char song[200], displayName[PATH_LENGTH], trackInfo[48];
+    radioNowPlaying(song, sizeof(song));
+    RadioState rs = radioState();
+    if (rs == RADIO_FAILED && !pausedByUser) {       // say why, under the station name
+      char why[96];
+      radioMessage(why, sizeof(why));
+      snprintf(displayName, sizeof(displayName), "%s\n%s", stationName, why);
+    } else if (song[0] && !pausedByUser) {
+      makeDisplayTitle(song, displayName, sizeof(displayName));
+    } else {
+      makeDisplayTitle(stationName, displayName, sizeof(displayName));
+    }
+    snprintf(trackInfo, sizeof(trackInfo), "STATION %u OF %u", (unsigned)radioIndex + 1, (unsigned)radioStationCount());
+    lv_label_set_text(trackTitleLabel, displayName);
+    lv_point_t titleTextSize;
+    lv_txt_get_size(&titleTextSize, displayName, &lv_font_montserrat_20, 0, 0, 330, LV_TEXT_FLAG_NONE);
+    int titlePadTop = (72 - titleTextSize.y) / 2;
+    if (titlePadTop < 0) titlePadTop = 0;
+    lv_obj_set_style_pad_top(trackTitleLabel, titlePadTop, LV_PART_MAIN);
+    lv_label_set_text(trackNumberLabel, trackInfo);
+    lv_label_set_text(playStateLabel, pausedByUser ? "PAUSED" : radioStateWord());
+    if (playPauseButtonLabel) lv_label_set_text(playPauseButtonLabel, pausedByUser ? "PLAY" : "PAUSE");
+    lcd_lvgl_unlock();
+    trackChanged = false;
+    return;
+  }
 
   if (trackCount == 0) {
     lv_label_set_text(trackTitleLabel, "No MP3 files found");
@@ -5528,6 +5702,15 @@ static void mp3PcmCallback(MP3FrameInfo &info, short *pcm, size_t sampleValues, 
 
   size_t frames = sampleValues / (size_t)info.nChans;
   size_t firstOutputFrame = 0;
+  {                                          // v0.25.0: the wired output expects 44.1 kHz stereo
+    static int lastRate = 0, lastChans = 0;
+    if (info.samprate != lastRate || info.nChans != lastChans) {
+      lastRate = info.samprate; lastChans = info.nChans;
+      if (outputMode != OUTPUT_BLUETOOTH && (info.samprate != 44100 || info.nChans != 2))
+        Serial.printf("[AUDIO] Note: this stream is %d Hz, %d channel(s); the wired output is set for 44100 Hz stereo\n",
+                      info.samprate, info.nChans);
+    }
+  }
   uint64_t frameDurationUs = ((uint64_t)frames * 1000000ULL +
                               (uint32_t)info.samprate / 2) / (uint32_t)info.samprate;
   portENTER_CRITICAL(&audioStatsMux);
@@ -5711,6 +5894,7 @@ static void updatePlaybackDisplay() {
   if (seekPreviewActive) elapsedMs = seekPreviewMs;
   formatTime((uint32_t)(elapsedMs / 1000ULL), timeText, sizeof(timeText));
   formatTime((uint32_t)(trackDurationMs / 1000ULL), totalText, sizeof(totalText));
+  if (radioMode) strlcpy(totalText, "LIVE", sizeof(totalText));   // v0.25.0
 
   constexpr int EQ_MAX_HALF_HEIGHT = SPECTRUM_MAX_HALF;
   uint32_t now = millis();
@@ -5720,6 +5904,7 @@ static void updatePlaybackDisplay() {
   lv_label_set_text(durationLabel, totalText);
   int progress = trackDurationMs ?
       (int)((elapsedMs * 1000ULL) / trackDurationMs) : 0;
+  if (radioMode) progress = radioBufferPercent() * 10;   // v0.25.0: how full the radio buffer is
   if (progress > 1000) progress = 1000;
   lv_bar_set_value(progressBar, progress, LV_ANIM_OFF);
 
@@ -5905,7 +6090,10 @@ static void performSeek(uint64_t targetMs) {
 }
 
 // --------------------------- Audio source callbacks --------------------
+static Stream *selectRadioStation(int index);
+
 static Stream *selectTrack(int index) {
+  if (radioMode) return selectRadioStation(index);   // v0.25.0
   if (index < 0 || static_cast<size_t>(index) >= trackCount) return nullptr;
 
   currentTrack = static_cast<size_t>(index);
@@ -5932,6 +6120,13 @@ static Stream *selectTrack(int index) {
 }
 
 static Stream *nextTrack(int offset) {
+  if (radioMode) {                                  // v0.25.0: |< and >| change station (wrapping)
+    if (!radioUserStep) return &radioInput();       // v0.25.1: the library's no-data timeout: stay put
+    long count = (long)radioStationCount();
+    if (count <= 0) return nullptr;
+    long pos = (((long)radioIndex + offset) % count + count) % count;
+    return selectRadioStation((int)pos);
+  }
   // v0.17.5: step through playOrder; RPT ALL / ONE wrap around the ends.
   if (!trackCount) return nullptr;
   long pos = (long)queuePos + offset;
@@ -5941,6 +6136,84 @@ static Stream *nextTrack(int offset) {
   }
   queuePos = (size_t)pos;
   return selectTrack(playOrder[queuePos]);
+}
+
+// ===================== v0.25.0: internet radio =============================
+// The radio stream takes the place of the MP3 file. Called with playerMutex
+// held (selectTrack/nextTrack run inside player.begin()/next()/previous()).
+static Stream *selectRadioStation(int index) {
+  size_t count = radioStationCount();
+  if (!count) return nullptr;
+  if (index < 0 || (size_t)index >= count) index = 0;
+  radioIndex = index;
+  audioFileStream.close();                 // the end-of-track check only looks at files
+  resetTrackStats();                       // elapsed time counts listening time
+  trackDurationMs = 0;                     // no seeking
+  memset(&currentTrackMetadata, 0, sizeof(currentTrackMetadata));
+  albumArtRequest("/radio/station");       // no such file: any cover art is cleared
+  radioPlay((size_t)index);
+  trackChanged = true;
+  return &radioInput();
+}
+
+static void startRadio(size_t index) {
+  {
+    PlayerLock lock;
+    btFlushQueuedAudio();
+    bool wasRadio = radioMode;
+    radioMode = true;
+    bool ok = false;
+    if (!playerStarted) {
+      ok = player.begin((int)index);
+      if (ok) playerStarted = true;
+    } else {
+      Stream *stream = selectTrack((int)index);
+      ok = stream && player.setStream(stream);
+      if (ok) player.setActive(true);
+    }
+    if (ok) {
+      pausedByUser = false;
+      trackChanged = true;
+      Serial.printf("[RADIO] Playing station %u\n", (unsigned)index + 1);
+    } else {
+      radioMode = wasRadio;
+      Serial.println("[RADIO] Could not start the station");
+      return;
+    }
+  }
+  showPlayback();
+  updateMusicScreen();
+}
+
+static void stopRadio() {
+  PlayerLock lock;
+  if (!radioMode) return;
+  player.setActive(false);
+  radioStop();
+  radioMode = false;
+  playerStarted = false;                   // back to READY; a song starts the player again
+  pausedByUser = false;
+  trackChanged = true;
+  resetTrackStats();
+  Serial.println("[RADIO] Stopped");
+}
+
+// PAUSE: stop the stream (and let go of Wi-Fi). PLAY: connect again.
+// Called with playerMutex held.
+static void pauseRadioLocked() {
+  player.setActive(false);
+  radioStop();
+  pausedByUser = true;
+  trackChanged = true;
+}
+
+static bool resumeRadioLocked() {
+  Stream *stream = selectTrack(radioIndex);
+  if (!stream || !player.setStream(stream)) return false;
+  player.setActive(true);
+  pausedByUser = false;
+  trackChanged = true;
+  return true;
 }
 
 // --------------------------- Setup --------------------------------------
@@ -6118,6 +6391,11 @@ void setup() {
   Serial.println("[I2S] Output initialized.");
   if (outputMode == OUTPUT_BLUETOOTH) writeI2sSilence();   // wired output quiet in Bluetooth mode
 
+  {                                                // v0.25.0
+    static char radioAgent[32];
+    snprintf(radioAgent, sizeof(radioAgent), "RotaTune/%s", PLAYER_VERSION);
+    radioBegin(RADIO_STATIONS_FILE, RADIO_BUFFER_BYTES, RADIO_PREBUFFER_BYTES, radioAgent);
+  }
   source.setCallbackNextStream(nextTrack);
   source.setCallbackSelectStream(selectTrack);
   player.setAutoNext(false);
@@ -6215,13 +6493,20 @@ static void handleOnePlaybackAction(PlaybackAction action) {
       updateShuffleRepeatButtons();
       return;
     case ACTION_PREVIOUS:
+      radioUserStep = true;                                 // v0.25.1
       if (player.previous(1)) {
         playerStarted = true;
         pausedByUser = false;
         trackChanged = true;
       }
+      radioUserStep = false;
       break;
     case ACTION_TOGGLE:
+      if (radioMode) {                                      // v0.25.0
+        if (pausedByUser || !player.isActive()) { Serial.println("[RADIO] Resume requested."); resumeRadioLocked(); }
+        else { Serial.println("[RADIO] Pause requested (stream stopped)."); pauseRadioLocked(); }
+        break;
+      }
       if (pausedByUser) {
         Serial.println("[PLAY] Resume requested.");
         player.setActive(true);
@@ -6238,11 +6523,13 @@ static void handleOnePlaybackAction(PlaybackAction action) {
       trackChanged = true;
       break;
     case ACTION_NEXT:
+      radioUserStep = true;                                 // v0.25.1
       if (player.next(1)) {
         playerStarted = true;
         pausedByUser = false;
         trackChanged = true;
       }
+      radioUserStep = false;
       break;
     default:
       break;
@@ -6297,6 +6584,8 @@ void loop() {
   processEncoderEvents();
   btServiceLoop();
   serviceOutputPage();
+  serviceRadioPage();                          // v0.25.0
+  radioService();                              // v0.25.2: Wi-Fi off when the radio is done
   servicePlaylistKeyboard();
   serviceAlbumArtViews();                      // v0.19.0
   serviceWifiManager();                        // v0.20.0
@@ -6346,6 +6635,12 @@ void loop() {
     trackChanged = true;
   }
 
+  {                                            // v0.25.0: station state or song title changed
+    static uint32_t lastRadioChange = 0;
+    uint32_t rc = radioChangeCount();
+    if (radioMode && rc != lastRadioChange) trackChanged = true;
+    lastRadioChange = rc;
+  }
   if (trackChanged) updateMusicScreen();
   if (eventMs != 0 && eventMs == uiEventMs) {
     uiEventMs = 0;
